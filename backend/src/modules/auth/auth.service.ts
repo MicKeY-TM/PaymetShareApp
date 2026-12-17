@@ -396,7 +396,7 @@ export class AuthService {
       return { requested: true };
     }
 
-    const rawToken = generateOpaqueToken();
+    const rawToken = randomBytes(6).toString('hex').toUpperCase();
     await this.prisma.passwordResetToken.create({
       data: {
         userId: user.id,
@@ -405,9 +405,18 @@ export class AuthService {
       },
     });
 
+    let sent = false;
+    if (user.email) {
+      sent = Boolean(
+        await this.emailService?.sendPasswordResetToken(user.email, user.fullName, rawToken),
+      );
+    }
+
     return {
       requested: true,
-      ...(this.config.get<string>('NODE_ENV') !== 'production' ? { devResetToken: rawToken } : {}),
+      ...(!sent && this.config.get<string>('NODE_ENV') !== 'production'
+        ? { devResetToken: rawToken }
+        : {}),
     };
   }
 

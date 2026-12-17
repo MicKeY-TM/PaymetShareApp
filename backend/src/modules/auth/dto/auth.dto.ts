@@ -100,7 +100,7 @@ export class ForgotPasswordDto {
 
 export class ResetPasswordDto {
   @IsString()
-  @MinLength(20)
+  @MinLength(8)
   token!: string;
 
   @IsString()
