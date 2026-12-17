@@ -14,6 +14,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { apiFetch, getStoredTokens } from '../../lib/api';
 import { copyText } from '../../lib/clipboard';
+import { generateUuid } from '../../lib/id';
 import { formatMinor } from '../../lib/money';
 import { AddExpenseModal } from './AddExpenseModal';
 
@@ -224,7 +225,7 @@ export function GroupWorkspaceView({
         debtorId: fromUserId,
         creditorId: toUserId,
         amountMinor,
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey: generateUuid(),
         note: 'Group settlement',
       }),
     });

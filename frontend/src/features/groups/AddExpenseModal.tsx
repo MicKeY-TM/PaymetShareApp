@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/Button';
 import { apiFetch, saveOfflineDraft } from '../../lib/api';
+import { generateUuid } from '../../lib/id';
 import { formatMinor, parseMajorToMinor } from '../../lib/money';
 
 interface MemberOption {
@@ -61,7 +62,6 @@ export function AddExpenseModal({
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [splitMethod, setSplitMethod] = useState<SplitMethodType>('EQUAL');
   const [multiPayer, setMultiPayer] = useState(false);
-  const [singlePayerId, setSinglePayerId] = useState(currentUserId);
   const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>({});
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(members.map((m) => [m.userId, true])),
@@ -80,6 +80,14 @@ export function AddExpenseModal({
     [members],
   );
 
+  const activeMembers = useMemo(
+    () => sortedMembers.filter((m) => selectedIds[m.userId] !== false),
+    [sortedMembers, selectedIds],
+  );
+
+  const currentUserName =
+    members.find((m) => m.userId === currentUserId)?.fullName ?? 'Your Account';
+
   const preview = useMemo(() => {
     try {
       if (!amount.trim()) return { valid: false, totalMinor: 0n, rows: [], note: 'Enter amount' };
@@ -90,33 +98,31 @@ export function AddExpenseModal({
         return {
           valid: true,
           totalMinor,
-          rows: [{ userId: currentUserId, name: 'You (Personal)', minor: totalMinor }],
+          rows: [{ userId: currentUserId, name: `${currentUserName} (Personal)`, minor: totalMinor }],
           note: 'Personal expense (does not affect other members)',
         };
       }
 
+      if (activeMembers.length === 0) {
+        return { valid: false, totalMinor, rows: [], note: 'Select at least 1 sharing member' };
+      }
+
       if (splitMethod === 'EQUAL' || splitMethod === 'SELECTED') {
-        const active = sortedMembers.filter((m) =>
-          splitMethod === 'SELECTED' ? selectedIds[m.userId] !== false : true,
-        );
-        if (active.length === 0) {
-          return { valid: false, totalMinor, rows: [], note: 'Select at least 1 member' };
-        }
         const alloc = allocateWeightsClient(
           totalMinor,
-          active.map(() => 1n),
+          activeMembers.map(() => 1n),
         );
         return {
           valid: true,
           totalMinor,
-          rows: active.map((m, i) => ({ userId: m.userId, name: m.fullName, minor: alloc[i] })),
-          note: `Split equally among ${active.length} member(s)`,
+          rows: activeMembers.map((m, i) => ({ userId: m.userId, name: m.fullName, minor: alloc[i] })),
+          note: `Split equally among ${activeMembers.length} selected member(s)`,
         };
       }
 
       if (splitMethod === 'PERCENTAGE') {
         const bps = sortedMembers.map((m) =>
-          Math.round(Number(percentages[m.userId] || '0') * 100),
+          selectedIds[m.userId] !== false ? Math.round(Number(percentages[m.userId] || '0') * 100) : 0,
         );
         const sumBps = bps.reduce((a, b) => a + b, 0);
         if (sumBps !== 10000) {
@@ -134,17 +140,17 @@ export function AddExpenseModal({
         return {
           valid: true,
           totalMinor,
-          rows: sortedMembers.map((m, i) => ({
-            userId: m.userId,
-            name: m.fullName,
-            minor: alloc[i],
-          })),
+          rows: sortedMembers
+            .map((m, i) => ({ userId: m.userId, name: m.fullName, minor: alloc[i] }))
+            .filter((_, i) => selectedIds[sortedMembers[i].userId] !== false),
           note: '100% allocated',
         };
       }
 
       if (splitMethod === 'SHARES') {
-        const milli = sortedMembers.map((m) => Math.round(Number(shares[m.userId] || '0') * 1000));
+        const milli = sortedMembers.map((m) =>
+          selectedIds[m.userId] !== false ? Math.round(Number(shares[m.userId] || '0') * 1000) : 0,
+        );
         if (milli.some((v) => v < 0) || milli.reduce((a, b) => a + b, 0) <= 0) {
           return { valid: false, totalMinor, rows: [], note: 'Enter valid share weights' };
         }
@@ -155,18 +161,16 @@ export function AddExpenseModal({
         return {
           valid: true,
           totalMinor,
-          rows: sortedMembers.map((m, i) => ({
-            userId: m.userId,
-            name: m.fullName,
-            minor: alloc[i],
-          })),
+          rows: sortedMembers
+            .map((m, i) => ({ userId: m.userId, name: m.fullName, minor: alloc[i] }))
+            .filter((_, i) => selectedIds[sortedMembers[i].userId] !== false),
           note: 'Proportional shares allocated',
         };
       }
 
       // UNEQUAL or CUSTOM
       const rows = sortedMembers.map((m) => {
-        const val = exactAmounts[m.userId]?.trim() || '0';
+        const val = selectedIds[m.userId] !== false ? exactAmounts[m.userId]?.trim() || '0' : '0';
         return {
           userId: m.userId,
           name: m.fullName,
@@ -178,11 +182,16 @@ export function AddExpenseModal({
         return {
           valid: false,
           totalMinor,
-          rows,
+          rows: rows.filter((_, i) => selectedIds[sortedMembers[i].userId] !== false),
           note: `Allocated ${formatMinor(sum, currencyCode, minorUnitDigits)} != ${formatMinor(totalMinor, currencyCode, minorUnitDigits)}`,
         };
       }
-      return { valid: true, totalMinor, rows, note: 'Exact amounts match total' };
+      return {
+        valid: true,
+        totalMinor,
+        rows: rows.filter((_, i) => selectedIds[sortedMembers[i].userId] !== false),
+        note: 'Exact amounts match total',
+      };
     } catch (err) {
       return {
         valid: false,
@@ -192,9 +201,11 @@ export function AddExpenseModal({
       };
     }
   }, [
+    activeMembers,
     amount,
     currencyCode,
     currentUserId,
+    currentUserName,
     exactAmounts,
     minorUnitDigits,
     percentages,
@@ -216,7 +227,8 @@ export function AddExpenseModal({
       const totalMinor = preview.totalMinor;
       let payers: Array<{ userId: string; paidAmountMinor: string }>;
       if (!multiPayer) {
-        payers = [{ userId: singlePayerId, paidAmountMinor: totalMinor.toString() }];
+        // Single-payer is strictly locked to the logged-in user's own account
+        payers = [{ userId: currentUserId, paidAmountMinor: totalMinor.toString() }];
       } else {
         payers = sortedMembers
           .map((m) => {
@@ -227,38 +239,54 @@ export function AddExpenseModal({
           .filter((p) => p.minor > 0n)
           .map(({ userId, paidAmountMinor }) => ({ userId, paidAmountMinor }));
 
+        if (payers.length < 2) {
+          throw new Error('Multiple payers mode requires at least 2 payers');
+        }
         const payerSum = payers.reduce((a, p) => a + BigInt(p.paidAmountMinor), 0n);
         if (payerSum !== totalMinor) {
           throw new Error('Total paid by payers must equal expense amount');
         }
       }
 
+      const effectiveMethod =
+        splitMethod === 'EQUAL' && activeMembers.length < sortedMembers.length
+          ? 'SELECTED'
+          : splitMethod;
+
       const splits =
-        splitMethod === 'PERSONAL'
+        effectiveMethod === 'PERSONAL'
           ? [{ userId: currentUserId }]
-          : splitMethod === 'EQUAL'
+          : effectiveMethod === 'EQUAL'
             ? sortedMembers.map((m) => ({ userId: m.userId }))
-            : splitMethod === 'SELECTED'
+            : effectiveMethod === 'SELECTED'
               ? sortedMembers.map((m) => ({
                   userId: m.userId,
                   isParticipant: selectedIds[m.userId] !== false,
                 }))
-              : splitMethod === 'PERCENTAGE'
+              : effectiveMethod === 'PERCENTAGE'
                 ? sortedMembers.map((m) => ({
                     userId: m.userId,
-                    percentageBps: Math.round(Number(percentages[m.userId] || '0') * 100),
+                    percentageBps:
+                      selectedIds[m.userId] !== false
+                        ? Math.round(Number(percentages[m.userId] || '0') * 100)
+                        : 0,
                   }))
-                : splitMethod === 'SHARES'
+                : effectiveMethod === 'SHARES'
                   ? sortedMembers.map((m) => ({
                       userId: m.userId,
-                      shareWeight: Number(shares[m.userId] || '0'),
+                      shareWeight:
+                        selectedIds[m.userId] !== false ? Number(shares[m.userId] || '0') : 0,
                     }))
-                  : preview.rows.map((r) => ({
-                      userId: r.userId,
-                      owedAmountMinor: r.minor.toString(),
-                    }));
+                  : sortedMembers.map((m) => {
+                      const val =
+                        selectedIds[m.userId] !== false ? exactAmounts[m.userId]?.trim() || '0' : '0';
+                      return {
+                        userId: m.userId,
+                        owedAmountMinor: parseMajorToMinor(val, minorUnitDigits).toString(),
+                      };
+                    });
 
-      const idempotencyKey = crypto.randomUUID();
+      const idempotencyKey = generateUuid();
       const payload = {
         groupId,
         title: title.trim(),
@@ -267,8 +295,8 @@ export function AddExpenseModal({
         currencyCode,
         category,
         expenseDate: new Date(expenseDate).toISOString(),
-        splitMethod,
-        isPersonalOnly: splitMethod === 'PERSONAL',
+        splitMethod: effectiveMethod,
+        isPersonalOnly: effectiveMethod === 'PERSONAL',
         idempotencyKey,
         payers,
         splits,
@@ -376,30 +404,24 @@ export function AddExpenseModal({
             />
           </div>
 
-          {/* Paid By */}
+          {/* Paid By: Single payer locked to own account; Multiple payers optional */}
           <div className="rounded-2xl border border-slate-200 p-3.5 dark:border-slate-800">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-xs font-bold">Paid By</span>
-              <button
-                type="button"
-                onClick={() => setMultiPayer((v) => !v)}
-                className="text-xs font-semibold text-brand-600 hover:underline"
-              >
-                {multiPayer ? 'Switch to Single Payer' : 'Multiple Payers'}
-              </button>
+              {sortedMembers.length > 1 && splitMethod !== 'PERSONAL' ? (
+                <button
+                  type="button"
+                  onClick={() => setMultiPayer((v) => !v)}
+                  className="text-xs font-semibold text-brand-600 hover:underline"
+                >
+                  {multiPayer ? 'Switch to Single Payer (You)' : 'Multiple People Paid Together'}
+                </button>
+              ) : null}
             </div>
             {!multiPayer ? (
-              <select
-                value={singlePayerId}
-                onChange={(e) => setSinglePayerId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
-              >
-                {sortedMembers.map((m) => (
-                  <option key={m.userId} value={m.userId}>
-                    {m.fullName}
-                  </option>
-                ))}
-              </select>
+              <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                Paid by your account: {currentUserName}
+              </div>
             ) : (
               <div className="space-y-2">
                 {sortedMembers.map((m) => (
@@ -420,7 +442,7 @@ export function AddExpenseModal({
             )}
           </div>
 
-          {/* Split Method */}
+          {/* Split Method & Member Selection */}
           <div className="rounded-2xl border border-slate-200 p-3.5 dark:border-slate-800">
             <label className="mb-2 block text-xs font-bold">Split Method</label>
             <div className="mb-3 flex flex-wrap gap-1.5">
@@ -438,7 +460,10 @@ export function AddExpenseModal({
                 <button
                   key={method}
                   type="button"
-                  onClick={() => setSplitMethod(method)}
+                  onClick={() => {
+                    setSplitMethod(method);
+                    if (method === 'PERSONAL') setMultiPayer(false);
+                  }}
                   className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                     splitMethod === method
                       ? 'border-brand-600 bg-brand-50 text-brand-700 dark:bg-brand-700/20 dark:text-blue-300'
@@ -450,77 +475,66 @@ export function AddExpenseModal({
               ))}
             </div>
 
-            {splitMethod === 'SELECTED' ? (
-              <div className="space-y-1.5">
-                {sortedMembers.map((m) => (
-                  <label key={m.userId} className="flex items-center gap-2 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds[m.userId] !== false}
-                      onChange={(e) =>
-                        setSelectedIds((p) => ({ ...p, [m.userId]: e.target.checked }))
-                      }
-                    />
-                    <span>{m.fullName}</span>
-                  </label>
-                ))}
-              </div>
-            ) : null}
+            {splitMethod !== 'PERSONAL' ? (
+              <div className="mb-3 space-y-2">
+                <p className="text-[11px] font-semibold text-slate-500">
+                  Who is sharing this expense?
+                </p>
+                {sortedMembers.map((m) => {
+                  const checked = selectedIds[m.userId] !== false;
+                  return (
+                    <div key={m.userId} className="flex items-center justify-between gap-2 text-xs">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSelectedIds((p) => ({ ...p, [m.userId]: e.target.checked }))
+                          }
+                        />
+                        <span className={checked ? 'font-medium' : 'text-slate-400 line-through'}>
+                          {m.fullName}
+                        </span>
+                      </label>
 
-            {splitMethod === 'PERCENTAGE' ? (
-              <div className="space-y-2">
-                {sortedMembers.map((m) => (
-                  <div key={m.userId} className="flex items-center justify-between gap-2 text-xs">
-                    <span>{m.fullName}</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="%"
-                      value={percentages[m.userId] ?? ''}
-                      onChange={(e) =>
-                        setPercentages((p) => ({ ...p, [m.userId]: e.target.value }))
-                      }
-                      className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right dark:border-slate-700 dark:bg-slate-800"
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
+                      {checked && splitMethod === 'PERCENTAGE' ? (
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="%"
+                          value={percentages[m.userId] ?? ''}
+                          onChange={(e) =>
+                            setPercentages((p) => ({ ...p, [m.userId]: e.target.value }))
+                          }
+                          className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right dark:border-slate-700 dark:bg-slate-800"
+                        />
+                      ) : null}
 
-            {splitMethod === 'SHARES' ? (
-              <div className="space-y-2">
-                {sortedMembers.map((m) => (
-                  <div key={m.userId} className="flex items-center justify-between gap-2 text-xs">
-                    <span>{m.fullName}</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={shares[m.userId] ?? '1'}
-                      onChange={(e) => setShares((p) => ({ ...p, [m.userId]: e.target.value }))}
-                      className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right dark:border-slate-700 dark:bg-slate-800"
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
+                      {checked && splitMethod === 'SHARES' ? (
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={shares[m.userId] ?? '1'}
+                          onChange={(e) => setShares((p) => ({ ...p, [m.userId]: e.target.value }))}
+                          className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right dark:border-slate-700 dark:bg-slate-800"
+                        />
+                      ) : null}
 
-            {splitMethod === 'UNEQUAL' || splitMethod === 'CUSTOM' ? (
-              <div className="space-y-2">
-                {sortedMembers.map((m) => (
-                  <div key={m.userId} className="flex items-center justify-between gap-2 text-xs">
-                    <span>{m.fullName}</span>
-                    <input
-                      type="text"
-                      placeholder="0.00"
-                      value={exactAmounts[m.userId] ?? ''}
-                      onChange={(e) =>
-                        setExactAmounts((p) => ({ ...p, [m.userId]: e.target.value }))
-                      }
-                      className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right dark:border-slate-700 dark:bg-slate-800"
-                    />
-                  </div>
-                ))}
+                      {checked && (splitMethod === 'UNEQUAL' || splitMethod === 'CUSTOM') ? (
+                        <input
+                          type="text"
+                          placeholder="0.00"
+                          value={exactAmounts[m.userId] ?? ''}
+                          onChange={(e) =>
+                            setExactAmounts((p) => ({ ...p, [m.userId]: e.target.value }))
+                          }
+                          className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right dark:border-slate-700 dark:bg-slate-800"
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
             ) : null}
 

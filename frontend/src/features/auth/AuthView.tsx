@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -31,14 +32,18 @@ interface AuthViewProps {
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
 
 export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthViewProps) {
-  const [mode, setMode] = useState<'login' | 'register' | 'verify-otp'>('login');
+  const [mode, setMode] = useState<
+    'login' | 'register' | 'verify-otp' | 'forgot-password' | 'reset-password'
+  >('login');
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [fullName, setFullName] = useState('');
   const [defaultCurrency, setDefaultCurrency] = useState('INR');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [pendingAuth, setPendingAuth] = useState<AuthResponse | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +54,7 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
     setError(null);
     setInfo(null);
 
-    if (mode === 'register' && !PASSWORD_REGEX.test(password)) {
+    if ((mode === 'register' || mode === 'reset-password') && !PASSWORD_REGEX.test(password)) {
       setError(
         'Password must be 8+ characters and include 1 uppercase, 1 lowercase, 1 number, and 1 special symbol.',
       );
@@ -58,6 +63,35 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
 
     setLoading(true);
     try {
+      if (mode === 'forgot-password') {
+        const res = await apiFetch<{ requested: boolean; devResetToken?: string }>(
+          '/auth/forgot-password',
+          {
+            method: 'POST',
+            body: JSON.stringify({ identifier }),
+          },
+        );
+        setMode('reset-password');
+        setInfo(
+          res.devResetToken
+            ? `Reset token (Dev mode): ${res.devResetToken}`
+            : 'If your account exists, a password reset token has been sent.',
+        );
+        return;
+      }
+
+      if (mode === 'reset-password') {
+        await apiFetch('/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({ token: resetToken.trim(), newPassword: password }),
+        });
+        setPassword('');
+        setResetToken('');
+        setMode('login');
+        setInfo('Password reset successful. Please sign in with your new password.');
+        return;
+      }
+
       if (mode === 'verify-otp') {
         await apiFetch('/auth/verify-email-otp', {
           method: 'POST',
@@ -148,7 +182,7 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
         </div>
 
         <Card className="p-5 sm:p-6">
-          {mode !== 'verify-otp' ? (
+          {mode === 'login' || mode === 'register' ? (
             <div className="mb-5 flex gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
               <button
                 type="button"
@@ -180,7 +214,26 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
               </button>
             </div>
           ) : (
-            <h2 className="mb-3 text-base font-bold">Verify Email OTP</h2>
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-bold">
+                {mode === 'verify-otp'
+                  ? 'Verify Email OTP'
+                  : mode === 'forgot-password'
+                    ? 'Forgot Password'
+                    : 'Reset Password'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                  setInfo(null);
+                }}
+                className="text-xs font-semibold text-brand-600 hover:underline"
+              >
+                Back to Sign In
+              </button>
+            </div>
           )}
 
           {error ? (
@@ -189,7 +242,7 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
             </div>
           ) : null}
           {info ? (
-            <div className="mb-4 rounded-xl border border-blue-200 bg-brand-50 px-3.5 py-2.5 text-xs font-medium text-brand-700">
+            <div className="mb-4 rounded-xl border border-blue-200 bg-brand-50 px-3.5 py-2.5 text-xs font-medium text-brand-700 break-all">
               {info}
             </div>
           ) : null}
@@ -229,6 +282,63 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
                   Resend OTP
                 </Button>
               </>
+            ) : mode === 'forgot-password' ? (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    Registered Email or Mobile Number
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="you@example.com or +91..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <Button type="submit" size="lg" className="w-full" disabled={loading}>
+                  {loading ? 'Requesting...' : 'Request Reset Token'}
+                </Button>
+              </>
+            ) : mode === 'reset-password' ? (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">Reset Token</label>
+                  <input
+                    type="text"
+                    required
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Paste reset token"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">New Password</label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="8+ chars, A-Z, a-z, 0-9, !@#$"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+                <Button type="submit" size="lg" className="w-full" disabled={loading}>
+                  {loading ? 'Resetting...' : 'Reset Password'}
+                </Button>
+              </>
             ) : mode === 'login' ? (
               <>
                 <div>
@@ -245,15 +355,38 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Password</label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                  />
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="block text-xs font-semibold">Password</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('forgot-password');
+                        setError(null);
+                        setInfo(null);
+                      }}
+                      className="text-xs font-semibold text-brand-600 hover:underline"
+                    >
+                      Forgot Password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
                 <Button type="submit" size="lg" className="w-full" disabled={loading}>
                   {loading ? 'Signing in...' : t(language, 'login')}
@@ -311,14 +444,24 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold">Password</label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="8+ chars, A-Z, a-z, 0-9, !@#$"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="8+ chars, A-Z, a-z, 0-9, !@#$"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                   <p className="mt-1 text-[11px] text-slate-500">
                     Must include uppercase, lowercase, number, and special symbol.
                   </p>

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -213,6 +214,12 @@ export class ExpensesService {
     if (payerSum !== amountMinor) {
       throw new BadRequestException(
         `Total paid (${payerSum.toString()}) must equal expense amount (${amountMinor.toString()})`,
+      );
+    }
+
+    if (dto.payers.length === 1 && dto.payers[0].userId !== actorId) {
+      throw new ForbiddenException(
+        'Single-payer expense must be paid from your own account. Use multiple payers when paying together.',
       );
     }
 
