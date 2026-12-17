@@ -13,6 +13,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { apiFetch, getStoredTokens } from '../../lib/api';
+import { copyText } from '../../lib/clipboard';
 import { formatMinor } from '../../lib/money';
 import { AddExpenseModal } from './AddExpenseModal';
 
@@ -133,6 +134,8 @@ export function GroupWorkspaceView({
   const [chatInput, setChatInput] = useState('');
   const [showAddExpense, setShowAddExpense] = useState(false);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<'link' | 'code' | null>(null);
+  const [editGroupName, setEditGroupName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -147,6 +150,7 @@ export function GroupWorkspaceView({
         apiFetch<TimelineItem[]>(`/groups/${groupId}/timeline?filter=${timelineFilter}`),
       ]);
       setDetail(d);
+      setEditGroupName(d.name);
       setLedger(l);
       setExpenses(ex);
       setSettlements(st);
@@ -193,11 +197,23 @@ export function GroupWorkspaceView({
   }
 
   async function handleGenerateInvite() {
+    setError(null);
     const res = await apiFetch<{ inviteCode: string }>(`/groups/${groupId}/invitations`, {
       method: 'POST',
       body: JSON.stringify({ maxUses: 20 }),
     });
     setInviteCode(res.inviteCode);
+    setCopiedTarget(null);
+  }
+
+  async function handleCopy(target: 'link' | 'code', value: string) {
+    const ok = await copyText(value);
+    if (ok) {
+      setCopiedTarget(target);
+      setTimeout(() => setCopiedTarget(null), 2000);
+    } else {
+      setError('Copy blocked by browser. Please select and copy the text manually.');
+    }
   }
 
   async function handleCreateSettlement(fromUserId: string, toUserId: string, amountMinor: string) {
@@ -480,26 +496,47 @@ export function GroupWorkspaceView({
           </div>
 
           {inviteCode ? (
-            <div className="mb-4 space-y-1.5 rounded-xl border border-blue-200 bg-brand-50 p-3 text-xs text-brand-700">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="truncate">
-                  Link: <code>{`${window.location.origin}/?invite=${inviteCode}`}</code>
-                </span>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    void navigator.clipboard?.writeText(
-                      `${window.location.origin}/?invite=${inviteCode}`,
-                    )
-                  }
-                >
-                  Copy Link
-                </Button>
+            <div className="mb-4 space-y-2.5 rounded-xl border border-blue-200 bg-brand-50 p-3.5 text-xs text-brand-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+              <div className="space-y-1">
+                <p className="font-semibold">Shareable Invite Link</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={`${window.location.origin}/?invite=${inviteCode}`}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="min-w-0 flex-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void handleCopy('link', `${window.location.origin}/?invite=${inviteCode}`)
+                    }
+                  >
+                    {copiedTarget === 'link' ? 'Copied Link!' : 'Copy Link'}
+                  </Button>
+                </div>
               </div>
-              <p>
-                Invite Code: <code className="font-bold">{inviteCode}</code>
-              </p>
+              <div className="space-y-1">
+                <p className="font-semibold">Invite Code</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={inviteCode}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="min-w-0 flex-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleCopy('code', inviteCode)}
+                  >
+                    {copiedTarget === 'code' ? 'Copied Code!' : 'Copy Code'}
+                  </Button>
+                </div>
+              </div>
             </div>
           ) : null}
 
@@ -523,22 +560,39 @@ export function GroupWorkspaceView({
                       <p className="text-xs text-slate-500">{bal?.explanation}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={net > 0n ? 'receivable' : net < 0n ? 'owed' : 'neutral'}>
                       {formatMinor(net, detail.currencyCode, detail.minorUnitDigits)}
                     </Badge>
                     {isAdminOrOwner && m.role !== 'OWNER' && m.userId !== currentUserId ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          void apiFetch(`/groups/${groupId}/members/${m.userId}`, {
-                            method: 'DELETE',
-                          }).then(() => loadAll())
-                        }
-                      >
-                        Remove
-                      </Button>
+                      <>
+                        <select
+                          value={m.role}
+                          aria-label={`Role for ${m.user.fullName}`}
+                          onChange={(e) =>
+                            void apiFetch(`/groups/${groupId}/members/${m.userId}`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ role: e.target.value }),
+                            }).then(() => loadAll())
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                        >
+                          <option value="ADMIN">ADMIN</option>
+                          <option value="MEMBER">MEMBER</option>
+                          <option value="VIEWER">VIEWER</option>
+                        </select>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            void apiFetch(`/groups/${groupId}/members/${m.userId}`, {
+                              method: 'DELETE',
+                            }).then(() => loadAll())
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </>
                     ) : null}
                   </div>
                 </div>
@@ -756,31 +810,55 @@ export function GroupWorkspaceView({
             <strong>{detail.type.replace(/_/g, ' ')}</strong>
           </p>
           {isAdminOrOwner ? (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  void apiFetch(`/groups/${groupId}`, {
-                    method: 'PATCH',
-                    body: JSON.stringify({ isArchived: !detail.isArchived }),
-                  }).then(() => loadAll())
-                }
-              >
-                <Archive className="h-4 w-4" />
-                {detail.isArchived ? 'Reopen Trip / Group' : 'End Trip / Archive'}
-              </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={() => {
-                  if (window.confirm(`Delete "${detail.name}" permanently?`)) {
-                    void apiFetch(`/groups/${groupId}`, { method: 'DELETE' }).then(onDeleted);
+            <div className="space-y-4">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={editGroupName}
+                  onChange={(e) => setEditGroupName(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    void apiFetch(`/groups/${groupId}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ name: editGroupName }),
+                    }).then(() => {
+                      setMessage('Group name updated.');
+                      return loadAll();
+                    })
                   }
-                }}
-              >
-                <Trash2 className="h-4 w-4" /> Delete Group
-              </Button>
+                >
+                  Rename Group
+                </Button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    void apiFetch(`/groups/${groupId}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ isArchived: !detail.isArchived }),
+                    }).then(() => loadAll())
+                  }
+                >
+                  <Archive className="h-4 w-4" />
+                  {detail.isArchived ? 'Reopen Trip / Group' : 'End Trip / Archive'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    if (window.confirm(`Delete "${detail.name}" permanently?`)) {
+                      void apiFetch(`/groups/${groupId}`, { method: 'DELETE' }).then(onDeleted);
+                    }
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" /> Delete Group
+                </Button>
+              </div>
             </div>
           ) : (
             <p className="text-xs text-slate-500">

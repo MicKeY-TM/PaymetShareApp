@@ -169,14 +169,27 @@ export function PersonalFinanceView({ currency: defaultCurrency }: { currency: s
                     {tx.occurredAt.slice(0, 10)} · {tx.type}
                   </p>
                 </div>
-                <span
-                  className={`font-bold tabular-nums ${
-                    tx.type === 'INCOME' ? 'text-receivable-600' : 'text-owed-600'
-                  }`}
-                >
-                  {tx.type === 'INCOME' ? '+' : '-'}
-                  {formatMinor(tx.amountMinor, tx.currencyCode)}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`font-bold tabular-nums ${
+                      tx.type === 'INCOME' ? 'text-receivable-600' : 'text-owed-600'
+                    }`}
+                  >
+                    {tx.type === 'INCOME' ? '+' : '-'}
+                    {formatMinor(tx.amountMinor, tx.currencyCode)}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      void apiFetch(`/personal-finance/transactions/${tx.id}/void`, {
+                        method: 'POST',
+                      }).then(() => load())
+                    }
+                  >
+                    Void
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
