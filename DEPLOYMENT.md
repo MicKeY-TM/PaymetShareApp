@@ -1,5 +1,16 @@
 # Production Deployment Guide — Oracle Cloud ARM64 Always Free + Dynu + Free SSL
 
+## Quick Single-Command Setup (Recommended)
+After creating your Ubuntu ARM64 VM on Oracle Cloud (with ports `80` and `443` open in Oracle VCN Security List) and pointing your Dynu domain (e.g. `paymetshare.dynu.net`) to the VM's Public IP, SSH into the VM and run **one command**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MicKeY-TM/PaymetShareApp/main/infra/scripts/oracle-setup.sh | bash -s -- paymetshare.dynu.net your-email@gmail.com
+```
+
+This automatically opens UFW/iptables, installs Docker, clones the repo, generates strong random secrets in `.env`, builds & starts the app, issues a free Let's Encrypt HTTPS certificate, configures Nginx SSL, and schedules daily automated database backups.
+
+---
+
 ## 1. Oracle Cloud VM Setup (Always Free ARM64)
 1. Create an **Ubuntu 22.04 / 24.04 ARM64 (Ampere A1)** instance in Oracle Cloud Always Free Tier.
 2. In Oracle Cloud **VCN Security List**, open **TCP 80 (HTTP)**, **TCP 443 (HTTPS)**, and **TCP 22 (SSH)** only. Never open `5432` or `3000` publicly.
