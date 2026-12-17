@@ -1,0 +1,487 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { SplitMethod } from '@prisma/client';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  allocateByBasisPoints,
+  allocateByWeights,
+  allocateEqual,
+} from '../../common/money';
+import { PrismaService } from '../../prisma/prisma.service';
+import { GroupsService } from '../groups/groups.service';
+import type { CreateExpenseDto, ReverseExpenseDto, SplitInputDto } from './dto/expenses.dto';
+
+export interface ComputedSplit {
+  userId: string;
+  owedAmountMinor: bigint;
+  shareWeight: number | null;
+  percentageBps: number | null;
+  isParticipant: boolean;
+}
+
+export function computeSplits(
+  amountMinor: bigint,
+  method: SplitMethod,
+  inputs: SplitInputDto[],
+): ComputedSplit[] {
+  if (amountMinor <= 0n) {
+    throw new BadRequestException('Expense amount must be positive');
+  }
+  if (inputs.length === 0) {
+    throw new BadRequestException('At least one split participant is required');
+  }
+
+  // Deterministic ordering by userId so rounding remainder is always deterministic
+  const sorted = [...inputs].sort((a, b) => a.userId.localeCompare(b.userId));
+
+  if (method === 'PERSONAL') {
+    if (sorted.length !== 1) {
+      throw new BadRequestException('PERSONAL expense must have exactly 1 participant');
+    }
+    return [
+      {
+        userId: sorted[0].userId,
+        owedAmountMinor: amountMinor,
+        shareWeight: null,
+        percentageBps: null,
+        isParticipant: true,
+      },
+    ];
+  }
+
+  if (method === 'EQUAL') {
+    const shares = allocateEqual(amountMinor, sorted.length);
+    return sorted.map((s, idx) => ({
+      userId: s.userId,
+      owedAmountMinor: shares[idx],
+      shareWeight: 1,
+      percentageBps: null,
+      isParticipant: true,
+    }));
+  }
+
+  if (method === 'SELECTED') {
+    const active = sorted.filter((s) => s.isParticipant !== false);
+    if (active.length === 0) {
+      throw new BadRequestException('SELECTED split requires at least one active participant');
+    }
+    const shares = allocateEqual(amountMinor, active.length);
+    const activeMap = new Map(active.map((s, idx) => [s.userId, shares[idx]]));
+    return sorted.map((s) => ({
+      userId: s.userId,
+      owedAmountMinor: activeMap.get(s.userId) ?? 0n,
+      shareWeight: null,
+      percentageBps: null,
+      isParticipant: activeMap.has(s.userId),
+    }));
+  }
+
+  if (method === 'PERCENTAGE') {
+    const bps = sorted.map((s) => {
+      if (s.percentageBps === undefined || s.percentageBps < 0) {
+        throw new BadRequestException('Each split must provide non-negative percentageBps');
+      }
+      return s.percentageBps;
+    });
+    try {
+      const shares = allocateByBasisPoints(amountMinor, bps);
+      return sorted.map((s, idx) => ({
+        userId: s.userId,
+        owedAmountMinor: shares[idx],
+        shareWeight: null,
+        percentageBps: bps[idx],
+        isParticipant: shares[idx] > 0n,
+      }));
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : 'Invalid percentages');
+    }
+  }
+
+  if (method === 'SHARES') {
+    const milliWeights = sorted.map((s) => {
+      if (s.shareWeight === undefined || s.shareWeight < 0) {
+        throw new BadRequestException('Each split must provide non-negative shareWeight');
+      }
+      return Math.round(s.shareWeight * 1000);
+    });
+    try {
+      const shares = allocateByWeights(
+        amountMinor,
+        milliWeights.map((w) => BigInt(w)),
+      );
+      return sorted.map((s, idx) => ({
+        userId: s.userId,
+        owedAmountMinor: shares[idx],
+        shareWeight: milliWeights[idx],
+        percentageBps: null,
+        isParticipant: shares[idx] > 0n,
+      }));
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : 'Invalid share weights');
+    }
+  }
+
+  // UNEQUAL or CUSTOM: exact amounts provided by caller
+  let sum = 0n;
+  const computed = sorted.map((s) => {
+    if (!s.owedAmountMinor) {
+      throw new BadRequestException(`${method} split requires owedAmountMinor for every entry`);
+    }
+    const amt = BigInt(s.owedAmountMinor);
+    if (amt < 0n) {
+      throw new BadRequestException('owedAmountMinor cannot be negative');
+    }
+    sum += amt;
+    return {
+      userId: s.userId,
+      owedAmountMinor: amt,
+      shareWeight: null,
+      percentageBps: null,
+      isParticipant: amt > 0n,
+    };
+  });
+
+  if (sum !== amountMinor) {
+    throw new BadRequestException(
+      `Allocated shares (${sum.toString()}) must equal expense amount (${amountMinor.toString()})`,
+    );
+  }
+
+  return computed;
+}
+
+function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
+  if (buffer.length < 4) return false;
+  if (mimeType === 'application/pdf') {
+    return buffer.subarray(0, 4).toString('ascii') === '%PDF';
+  }
+  if (mimeType === 'image/png') {
+    return (
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47
+    );
+  }
+  if (mimeType === 'image/jpeg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+@Injectable()
+export class ExpensesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly groupsService: GroupsService,
+  ) {}
+
+  async createExpense(actorId: string, dto: CreateExpenseDto) {
+    await this.groupsService.assertActiveMember(dto.groupId, actorId, 'MEMBER');
+
+    if (dto.idempotencyKey) {
+      const existing = await this.prisma.expense.findUnique({
+        where: { idempotencyKey: dto.idempotencyKey },
+        include: { payers: true, splits: true },
+      });
+      if (existing) {
+        return this.serializeExpense(existing);
+      }
+    }
+
+    const amountMinor = BigInt(dto.amountMinor);
+    if (amountMinor <= 0n) {
+      throw new BadRequestException('Expense amount must be positive');
+    }
+
+    const payerSum = dto.payers.reduce((acc, p) => {
+      const amt = BigInt(p.paidAmountMinor);
+      if (amt <= 0n) throw new BadRequestException('Payer amount must be positive');
+      return acc + amt;
+    }, 0n);
+
+    if (payerSum !== amountMinor) {
+      throw new BadRequestException(
+        `Total paid (${payerSum.toString()}) must equal expense amount (${amountMinor.toString()})`,
+      );
+    }
+
+    const isPersonalOnly = Boolean(dto.isPersonalOnly) || dto.splitMethod === 'PERSONAL';
+    const computedSplits = computeSplits(amountMinor, dto.splitMethod, dto.splits);
+
+    // Verify all referenced users are active group members
+    const referencedIds = Array.from(
+      new Set([...dto.payers.map((p) => p.userId), ...computedSplits.map((s) => s.userId)]),
+    );
+    const activeMembers = await this.prisma.groupMember.findMany({
+      where: { groupId: dto.groupId, userId: { in: referencedIds }, status: 'ACTIVE' },
+      select: { userId: true },
+    });
+    if (activeMembers.length !== referencedIds.length) {
+      throw new BadRequestException('All payers and split participants must be active group members');
+    }
+
+    const group = await this.prisma.group.findUnique({ where: { id: dto.groupId } });
+    if (!group) throw new NotFoundException('Group not found');
+
+    const currencyCode = (dto.currencyCode ?? group.currencyCode).toUpperCase();
+
+    return this.prisma.$transaction(async (tx) => {
+      const expense = await tx.expense.create({
+        data: {
+          groupId: dto.groupId,
+          title: dto.title.trim(),
+          description: dto.description?.trim(),
+          amountMinor,
+          currencyCode,
+          minorUnitDigits: group.minorUnitDigits,
+          category: dto.category.trim(),
+          expenseDate: new Date(dto.expenseDate),
+          splitMethod: dto.splitMethod,
+          isPersonalOnly,
+          idempotencyKey: dto.idempotencyKey,
+          createdById: actorId,
+          lastModifiedById: actorId,
+          payers: {
+            create: dto.payers.map((p) => ({
+              userId: p.userId,
+              paidAmountMinor: BigInt(p.paidAmountMinor),
+            })),
+          },
+          splits: {
+            create: computedSplits.map((s) => ({
+              userId: s.userId,
+              owedAmountMinor: s.owedAmountMinor,
+              shareWeight: s.shareWeight,
+              percentageBps: s.percentageBps,
+              isParticipant: s.isParticipant,
+            })),
+          },
+        },
+        include: { payers: true, splits: true },
+      });
+
+      if (!isPersonalOnly) {
+        const ledgerRows = [
+          ...dto.payers.map((p) => ({
+            groupId: dto.groupId,
+            userId: p.userId,
+            expenseId: expense.id,
+            entryType: 'EXPENSE_PAID' as const,
+            currencyCode,
+            amountMinor: BigInt(p.paidAmountMinor),
+            description: `Paid for: ${expense.title}`,
+          })),
+          ...computedSplits
+            .filter((s) => s.owedAmountMinor > 0n)
+            .map((s) => ({
+              groupId: dto.groupId,
+              userId: s.userId,
+              expenseId: expense.id,
+              entryType: 'EXPENSE_SHARE' as const,
+              currencyCode,
+              amountMinor: -s.owedAmountMinor,
+              description: `Share of: ${expense.title}`,
+            })),
+        ];
+
+        await tx.ledgerEntry.createMany({ data: ledgerRows });
+      }
+
+      await tx.groupActivity.create({
+        data: {
+          groupId: dto.groupId,
+          actorId,
+          action: 'EXPENSE_CREATED',
+          entityType: 'EXPENSE',
+          entityId: expense.id,
+          summary: `Added expense "${expense.title}" (${amountMinor.toString()} ${currencyCode})`,
+        },
+      });
+
+      const updatedGroup = await tx.group.update({
+        where: { id: dto.groupId },
+        data: { syncSequence: { increment: 1 } },
+        select: { syncSequence: true },
+      });
+
+      await tx.syncEvent.create({
+        data: {
+          groupId: dto.groupId,
+          sequence: updatedGroup.syncSequence,
+          eventType: 'EXPENSE_CREATED',
+          payloadJson: { expenseId: expense.id, title: expense.title },
+        },
+      });
+
+      return this.serializeExpense(expense);
+    });
+  }
+
+  async listGroupExpenses(groupId: string, userId: string) {
+    await this.groupsService.assertActiveMember(groupId, userId);
+    const expenses = await this.prisma.expense.findMany({
+      where: {
+        groupId,
+        OR: [{ isPersonalOnly: false }, { createdById: userId }],
+      },
+      include: {
+        payers: { include: { user: { select: { id: true, fullName: true } } } },
+        splits: { include: { user: { select: { id: true, fullName: true } } } },
+        receipts: { select: { id: true, originalFilename: true, mimeType: true, sizeBytes: true } },
+      },
+      orderBy: { expenseDate: 'desc' },
+    });
+    return expenses.map((e) => this.serializeExpense(e));
+  }
+
+  async reverseExpense(expenseId: string, actorId: string, dto: ReverseExpenseDto) {
+    const expense = await this.prisma.expense.findUnique({
+      where: { id: expenseId },
+      include: { ledgerEntries: true },
+    });
+    if (!expense) throw new NotFoundException('Expense not found');
+
+    await this.groupsService.assertActiveMember(expense.groupId, actorId, 'MEMBER');
+
+    if (expense.status !== 'POSTED') {
+      throw new ConflictException(`Expense is already ${expense.status}`);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.expense.updateMany({
+        where: { id: expenseId, status: 'POSTED', version: expense.version },
+        data: {
+          status: 'REVERSED',
+          lastModifiedById: actorId,
+          version: { increment: 1 },
+        },
+      });
+      if (updated.count === 0) {
+        throw new ConflictException('Concurrent modification detected');
+      }
+
+      if (expense.ledgerEntries.length > 0) {
+        await tx.ledgerEntry.createMany({
+          data: expense.ledgerEntries.map((entry) => ({
+            groupId: entry.groupId,
+            userId: entry.userId,
+            expenseId: expense.id,
+            entryType: 'EXPENSE_REVERSAL',
+            currencyCode: entry.currencyCode,
+            amountMinor: -entry.amountMinor,
+            description: `Reversal (${dto.reason ?? 'voided'}): ${entry.description}`,
+          })),
+        });
+      }
+
+      await tx.groupActivity.create({
+        data: {
+          groupId: expense.groupId,
+          actorId,
+          action: 'EXPENSE_REVERSED',
+          entityType: 'EXPENSE',
+          entityId: expense.id,
+          summary: `Reversed expense "${expense.title}"`,
+        },
+      });
+
+      const updatedGroup = await tx.group.update({
+        where: { id: expense.groupId },
+        data: { syncSequence: { increment: 1 } },
+        select: { syncSequence: true },
+      });
+
+      await tx.syncEvent.create({
+        data: {
+          groupId: expense.groupId,
+          sequence: updatedGroup.syncSequence,
+          eventType: 'EXPENSE_REVERSED',
+          payloadJson: { expenseId: expense.id },
+        },
+      });
+
+      return { reversed: true, expenseId: expense.id };
+    });
+  }
+
+  async attachReceipt(
+    expenseId: string,
+    actorId: string,
+    file: { originalname: string; mimetype: string; size: number; buffer: Buffer },
+  ) {
+    const expense = await this.prisma.expense.findUnique({ where: { id: expenseId } });
+    if (!expense) throw new NotFoundException('Expense not found');
+    await this.groupsService.assertActiveMember(expense.groupId, actorId, 'MEMBER');
+
+    const allowed = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
+    if (!allowed.includes(file.mimetype)) {
+      throw new BadRequestException('Unsupported receipt file type');
+    }
+    const maxBytes = Number(process.env.MAX_UPLOAD_BYTES ?? 5242880);
+    if (file.size > maxBytes) {
+      throw new BadRequestException('Receipt file exceeds maximum allowed size');
+    }
+    if (!validateMagicBytes(file.buffer, file.mimetype)) {
+      throw new BadRequestException('File contents do not match declared MIME type');
+    }
+
+    const uploadDir = process.env.UPLOAD_DIR ?? './uploads';
+    await mkdir(uploadDir, { recursive: true });
+    const ext = file.mimetype === 'application/pdf' ? 'pdf' : file.mimetype.split('/')[1];
+    const storedFilename = `${randomUUID()}.${ext}`;
+    await writeFile(join(uploadDir, storedFilename), file.buffer);
+
+    const sha256Checksum = createHash('sha256').update(file.buffer).digest('hex');
+
+    return this.prisma.receiptAttachment.create({
+      data: {
+        expenseId,
+        uploadedById: actorId,
+        originalFilename: file.originalname.slice(0, 255),
+        storedFilename,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+        sha256Checksum,
+      },
+    });
+  }
+
+  private serializeExpense(expense: {
+    amountMinor: bigint;
+    payers?: Array<{ paidAmountMinor: bigint; [k: string]: unknown }>;
+    splits?: Array<{ owedAmountMinor: bigint; [k: string]: unknown }>;
+    [k: string]: unknown;
+  }) {
+    return {
+      ...expense,
+      amountMinor: expense.amountMinor.toString(),
+      ...(expense.payers
+        ? {
+            payers: expense.payers.map((p) => ({
+              ...p,
+              paidAmountMinor: p.paidAmountMinor.toString(),
+            })),
+          }
+        : {}),
+      ...(expense.splits
+        ? {
+            splits: expense.splits.map((s) => ({
+              ...s,
+              owedAmountMinor: s.owedAmountMinor.toString(),
+            })),
+          }
+        : {}),
+    };
+  }
+}

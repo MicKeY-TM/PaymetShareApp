@@ -1,0 +1,18 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+coverage/
+
+# Environment & secrets (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+
+# Local database & runtime state
+backend/.pgdata/
+backend/uploads/
+.pymet-pids.json
+*.log
+*.tmp

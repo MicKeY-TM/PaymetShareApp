@@ -1,0 +1,285 @@
+import { useCallback, useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
+import { AppShell, type NavTab } from './components/layout/AppShell';
+import { Badge } from './components/ui/Badge';
+import { Button } from './components/ui/Button';
+import { Card } from './components/ui/Card';
+import { AuthView, type UserProfile } from './features/auth/AuthView';
+import { DashboardView } from './features/dashboard/DashboardView';
+import { GroupsListView } from './features/groups/GroupsListView';
+import { GroupWorkspaceView } from './features/groups/GroupWorkspaceView';
+import { PersonalFinanceView } from './features/personal/PersonalFinanceView';
+import { ReportsView } from './features/reports/ReportsView';
+import { SettingsView } from './features/settings/SettingsView';
+import { SettlementsView } from './features/settlements/SettlementsView';
+import { t, type Language } from './i18n/translations';
+import {
+  apiFetch,
+  getOfflineDrafts,
+  getStoredTokens,
+  removeOfflineDraft,
+  setStoredTokens,
+} from './lib/api';
+
+interface NotificationItem {
+  id: string;
+  type: string;
+  titleKey: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+function parseRoute(pathname: string): { tab: NavTab; groupId: string | null } {
+  const match = pathname.match(/^\/groups\/([^/]+)$/);
+  if (match) return { tab: 'groups', groupId: match[1] };
+  if (pathname === '/personal') return { tab: 'personal', groupId: null };
+  if (pathname === '/groups') return { tab: 'groups', groupId: null };
+  if (pathname === '/settlements') return { tab: 'settlements', groupId: null };
+  if (pathname === '/reports') return { tab: 'reports', groupId: null };
+  if (pathname === '/notifications') return { tab: 'notifications', groupId: null };
+  if (pathname === '/settings') return { tab: 'settings', groupId: null };
+  return { tab: 'home', groupId: null };
+}
+
+export function App() {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [route, setRoute] = useState(() => parseRoute(window.location.pathname));
+  const [language, setLanguage] = useState<Language>('en');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('pymet_theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [draftCount, setDraftCount] = useState(getOfflineDrafts().length);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    localStorage.setItem('pymet_theme', theme);
+  }, [theme]);
+
+  const navigate = useCallback((path: string) => {
+    window.history.pushState({}, '', path);
+    setRoute(parseRoute(path));
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(parseRoute(window.location.pathname));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const syncOfflineDrafts = useCallback(async () => {
+    const drafts = getOfflineDrafts();
+    for (const d of drafts) {
+      try {
+        await apiFetch('/expenses', {
+          method: 'POST',
+          body: JSON.stringify(d.payload),
+        });
+        removeOfflineDraft(d.idempotencyKey);
+      } catch {
+        // Keep draft if sync fails
+      }
+    }
+    setDraftCount(getOfflineDrafts().length);
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      void syncOfflineDrafts();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [syncOfflineDrafts]);
+
+  useEffect(() => {
+    const tokens = getStoredTokens();
+    if (!tokens) {
+      setBooting(false);
+      return;
+    }
+    apiFetch<UserProfile>('/auth/me')
+      .then((profile) => setUser(profile))
+      .catch(() => setStoredTokens(null))
+      .finally(() => setBooting(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const params = new URLSearchParams(window.location.search);
+    const invite = params.get('invite');
+    if (invite) {
+      navigate(`/groups?invite=${encodeURIComponent(invite)}`);
+    }
+  }, [user, navigate]);
+
+  useEffect(() => {
+    if (!user) return;
+    const tokens = getStoredTokens();
+    if (!tokens?.accessToken) return;
+
+    void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
+
+    const socket = io('/ws', { auth: { token: tokens.accessToken } });
+    socket.on('notification', () => {
+      void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
+    });
+    return () => {
+      socket.disconnect();
+    };
+  }, [user]);
+
+  async function handleLogoutAll() {
+    await apiFetch('/auth/logout-all', { method: 'POST' }).catch(() => {});
+    setStoredTokens(null);
+    setUser(null);
+  }
+
+  function handleSelectTab(tab: NavTab) {
+    if (tab === 'home') navigate('/');
+    else navigate(`/${tab}`);
+  }
+
+  if (booting) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-300">
+        Loading PymetSharing...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthView
+        language={language}
+        onChangeLanguage={setLanguage}
+        onAuthenticated={(u) => setUser(u)}
+      />
+    );
+  }
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  return (
+    <AppShell
+      activeTab={route.tab}
+      onSelectTab={handleSelectTab}
+      language={language}
+      onChangeLanguage={setLanguage}
+      theme={theme}
+      onToggleTheme={() => setTheme((p) => (p === 'light' ? 'dark' : 'light'))}
+      unreadNotifications={unreadCount}
+    >
+      <div className="space-y-4">
+        {!isOnline ? (
+          <div className="rounded-xl border border-amber-200 bg-pending-50 px-4 py-2.5 text-xs font-medium text-pending-700">
+            {t(language, 'offlineBanner')}
+          </div>
+        ) : null}
+
+        {draftCount > 0 && isOnline ? (
+          <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-brand-50 px-4 py-2.5 text-xs text-brand-700">
+            <span>{draftCount} offline expense draft(s) ready to sync.</span>
+            <Button size="sm" onClick={() => void syncOfflineDrafts()}>
+              {t(language, 'syncNow')}
+            </Button>
+          </div>
+        ) : null}
+
+        {route.tab === 'home' ? (
+          <DashboardView
+            user={user}
+            onOpenGroup={(gid) => navigate(`/groups/${gid}`)}
+            onOpenSettlements={() => navigate('/settlements')}
+          />
+        ) : null}
+
+        {route.tab === 'personal' ? (
+          <PersonalFinanceView currency={user.defaultCurrency || 'INR'} />
+        ) : null}
+
+        {route.tab === 'groups' && !route.groupId ? (
+          <GroupsListView
+            defaultCurrency={user.defaultCurrency || 'INR'}
+            onOpenGroup={(gid) => navigate(`/groups/${gid}`)}
+          />
+        ) : null}
+
+        {route.tab === 'groups' && route.groupId ? (
+          <GroupWorkspaceView
+            groupId={route.groupId}
+            currentUserId={user.id}
+            onBack={() => navigate('/groups')}
+            onDeleted={() => navigate('/groups')}
+          />
+        ) : null}
+
+        {route.tab === 'settlements' ? <SettlementsView currentUserId={user.id} /> : null}
+
+        {route.tab === 'reports' ? <ReportsView /> : null}
+
+        {route.tab === 'settings' ? (
+          <SettingsView
+            user={user}
+            theme={theme}
+            language={language}
+            onToggleTheme={() => setTheme((p) => (p === 'light' ? 'dark' : 'light'))}
+            onChangeLanguage={setLanguage}
+            onUserUpdated={(u) => setUser(u)}
+            onLogout={() => {
+              setStoredTokens(null);
+              setUser(null);
+            }}
+            onLogoutAll={() => void handleLogoutAll()}
+          />
+        ) : null}
+
+        {route.tab === 'notifications' ? (
+          <Card>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold">{t(language, 'notifications')}</h3>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  void apiFetch('/notifications/read-all', { method: 'POST' }).then(() =>
+                    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true }))),
+                  )
+                }
+              >
+                Mark All Read
+              </Button>
+            </div>
+            {notifications.length === 0 ? (
+              <p className="text-sm text-slate-500">No notifications yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {notifications.map((n) => (
+                  <div key={n.id} className="flex items-center justify-between py-2.5 text-sm">
+                    <div>
+                      <p className="font-medium">{n.type}</p>
+                      <p className="text-xs text-slate-500">{n.createdAt.slice(0, 19)}</p>
+                    </div>
+                    <Badge tone={n.isRead ? 'neutral' : 'brand'}>
+                      {n.isRead ? 'Read' : 'New'}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        ) : null}
+      </div>
+    </AppShell>
+  );
+}
+
+export default App;
