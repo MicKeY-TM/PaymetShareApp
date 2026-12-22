@@ -185,31 +185,20 @@ export function App() {
 
   if (!user) {
     return (
-      <>
-        {installPrompt ? (
-          <div className="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-2 bg-brand-600 px-4 py-2 text-xs text-white shadow-md">
-            <span className="font-medium">Install PymetSharing App on your device</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                void installPrompt.prompt();
-                void installPrompt.userChoice.then(() => {
-                  window.__deferredInstallPrompt = null;
-                  setInstallPrompt(null);
-                });
-              }}
-            >
-              Install App
-            </Button>
-          </div>
-        ) : null}
-        <AuthView
-          language={language}
-          onChangeLanguage={setLanguage}
-          onAuthenticated={(u) => setUser(u)}
-        />
-      </>
+      <AuthView
+        language={language}
+        onChangeLanguage={setLanguage}
+        onAuthenticated={(u) => setUser(u)}
+        canInstall={Boolean(installPrompt)}
+        onInstallApp={() => {
+          if (!installPrompt) return;
+          void installPrompt.prompt();
+          void installPrompt.userChoice.then(() => {
+            window.__deferredInstallPrompt = null;
+            setInstallPrompt(null);
+          });
+        }}
+      />
     );
   }
 

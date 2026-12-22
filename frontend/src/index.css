@@ -3,11 +3,29 @@
 @tailwind utilities;
 
 @layer base {
-  html {
+  html,
+  body {
+    overflow-x: hidden;
+    max-width: 100%;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-slide {
+  animation: fadeSlideUp 0.22s ease-out both;
 }

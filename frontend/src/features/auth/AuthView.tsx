@@ -1,7 +1,15 @@
-import { Eye, EyeOff } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import {
+  CheckCircle2,
+  Chrome,
+  Eye,
+  EyeOff,
+  Loader2,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+} from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
 import { SUPPORTED_LANGUAGES, t, type Language } from '../../i18n/translations';
 import { apiFetch, setStoredTokens } from '../../lib/api';
 import { SUPPORTED_CURRENCIES } from '../../lib/currencies';
@@ -27,20 +35,35 @@ interface AuthViewProps {
   language: Language;
   onChangeLanguage: (lang: Language) => void;
   onAuthenticated: (user: UserProfile) => void;
+  canInstall?: boolean;
+  onInstallApp?: () => void;
 }
 
 const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
 
-export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthViewProps) {
+export function AuthView({
+  language,
+  onChangeLanguage,
+  onAuthenticated,
+  canInstall,
+  onInstallApp,
+}: AuthViewProps) {
   const [mode, setMode] = useState<
     'login' | 'register' | 'verify-otp' | 'forgot-password' | 'reset-password'
   >('login');
-  const [identifier, setIdentifier] = useState('');
+  const [identifier, setIdentifier] = useState(
+    () => localStorage.getItem('pymet_remember_id') ?? '',
+  );
+  const [rememberMe, setRememberMe] = useState(
+    () => Boolean(localStorage.getItem('pymet_remember_id')),
+  );
   const [email, setEmail] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [fullName, setFullName] = useState('');
   const [defaultCurrency, setDefaultCurrency] = useState('INR');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState('');
   const [resetToken, setResetToken] = useState('');
@@ -48,15 +71,45 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showInstallHint, setShowInstallHint] = useState(false);
+
+  const passwordStrength = useMemo(() => {
+    let score = 0;
+    if (password.length >= 8) score++;
+    if (/[A-Z]/.test(password)) score++;
+    if (/[a-z]/.test(password)) score++;
+    if (/\d/.test(password)) score++;
+    if (/[^A-Za-z0-9]/.test(password)) score++;
+    if (score <= 2) return { label: 'Weak', color: 'bg-rose-500', width: 'w-1/3' };
+    if (score <= 4) return { label: 'Medium', color: 'bg-amber-500', width: 'w-2/3' };
+    return { label: 'Strong', color: 'bg-emerald-500', width: 'w-full' };
+  }, [password]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setInfo(null);
 
-    if ((mode === 'register' || mode === 'reset-password') && !PASSWORD_REGEX.test(password)) {
+    if (mode === 'register') {
+      if (!PASSWORD_REGEX.test(password)) {
+        setError(
+          'Password must be 8+ characters with 1 uppercase, 1 lowercase, 1 number, and 1 special symbol.',
+        );
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+      if (!acceptedTerms) {
+        setError('Please accept the Terms & Conditions to continue.');
+        return;
+      }
+    }
+
+    if (mode === 'reset-password' && !PASSWORD_REGEX.test(password)) {
       setError(
-        'Password must be 8+ characters and include 1 uppercase, 1 lowercase, 1 number, and 1 special symbol.',
+        'Password must be 8+ characters with 1 uppercase, 1 lowercase, 1 number, and 1 special symbol.',
       );
       return;
     }
@@ -74,8 +127,8 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
         setMode('reset-password');
         setInfo(
           res.devResetToken
-            ? `Reset token (Dev mode): ${res.devResetToken}`
-            : 'If your account exists, a password reset token has been sent.',
+            ? `Reset code (Dev mode): ${res.devResetToken}`
+            : 'If your account exists, a password reset code has been sent to your email.',
         );
         return;
       }
@@ -105,6 +158,14 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
           onAuthenticated(pendingAuth.user);
         }
         return;
+      }
+
+      if (mode === 'login') {
+        if (rememberMe && identifier.trim()) {
+          localStorage.setItem('pymet_remember_id', identifier.trim());
+        } else {
+          localStorage.removeItem('pymet_remember_id');
+        }
       }
 
       const res =
@@ -151,353 +212,456 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-600/10 via-slate-50 to-emerald-500/10 p-4 dark:from-slate-950 dark:via-slate-900 dark:to-blue-950/30">
-      <div className="grid w-full max-w-4xl grid-cols-1 items-center gap-6 md:grid-cols-12">
-        <div className="hidden space-y-5 md:col-span-5 md:block">
-          <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-3 py-1 text-xs font-semibold text-brand-700 shadow-sm dark:border-blue-900 dark:bg-slate-900/80 dark:text-blue-300">
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden bg-[#F4F7FC] px-3 py-4 text-[#101828] dark:bg-slate-950 dark:text-slate-100 sm:px-6 lg:py-6">
+      {/* Subtle Decorative Gradients */}
+      <div className="pointer-events-none fixed -left-24 -top-24 h-80 w-80 rounded-full bg-[#0755D9]/10 blur-3xl" />
+      <div className="pointer-events-none fixed -bottom-24 -right-24 h-80 w-80 rounded-full bg-emerald-500/10 blur-3xl" />
+
+      <div className="relative z-10 grid w-full max-w-5xl grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-10">
+        {/* Left Section: Brand Introduction */}
+        <div className="hidden space-y-5 lg:col-span-5 lg:block">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#0755D9]/20 bg-[#EAF2FF] px-3.5 py-1.5 text-xs font-semibold text-[#0755D9] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+            <Sparkles className="h-3.5 w-3.5" />
             Smart Group Expense & Tally Ledger
           </div>
-          <h2 className="text-3xl font-extrabold leading-tight tracking-tight text-slate-900 dark:text-white">
+
+          <h2 className="text-3xl font-extrabold leading-tight tracking-tight text-[#101828] dark:text-white xl:text-4xl">
             Split bills fairly. Settle with confidence.
           </h2>
-          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+
+          <p className="text-sm leading-relaxed text-[#64748B] dark:text-slate-300">
             Track group trips, room sharing, and private personal finances with exact integer ledger
             math, two-party settlement approvals, and instant sync across mobile & desktop.
           </p>
-          <div className="space-y-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-            <div className="rounded-xl bg-white/80 px-3.5 py-2.5 shadow-sm dark:bg-slate-900/80">
-              6 Split Modes · Multi-Payer · Live Preview
+
+          <div className="space-y-2.5 pt-1">
+            <div className="flex items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white/90 px-4 py-3 text-xs font-semibold text-[#101828] shadow-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF2FF] text-[#0755D9]">
+                <CheckCircle2 className="h-4 w-4" />
+              </div>
+              <span>6 Split Modes · Multi-Payer · Live Preview</span>
             </div>
-            <div className="rounded-xl bg-white/80 px-3.5 py-2.5 shadow-sm dark:bg-slate-900/80">
-              Two-Party Settlement Approval & Tally PDF/Excel
+
+            <div className="flex items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white/90 px-4 py-3 text-xs font-semibold text-[#101828] shadow-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF2FF] text-[#0755D9]">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+              <span>Two-Party Settlement Approval & Tally PDF/Excel</span>
             </div>
-            <div className="rounded-xl bg-white/80 px-3.5 py-2.5 shadow-sm dark:bg-slate-900/80">
-              Installable Android & iOS Mobile App (PWA)
+
+            <div className="flex items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white/90 px-4 py-3 text-xs font-semibold text-[#101828] shadow-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF2FF] text-[#0755D9]">
+                <Smartphone className="h-4 w-4" />
+              </div>
+              <span>Installable Android & iOS Mobile App (PWA)</span>
             </div>
           </div>
         </div>
 
-        <div className="w-full space-y-4 md:col-span-7">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-600 to-brand-700 text-xl font-bold text-white shadow-md">
+        {/* Right Section: Authentication Card */}
+        <div className="mx-auto w-full max-w-md space-y-3.5 lg:col-span-7 lg:max-w-lg">
+          {/* Top Brand + Language + Chrome Install */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0755D9] text-lg font-bold text-white shadow-md shadow-[#0755D9]/20">
                 P
               </div>
               <div>
-                <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                <h1 className="text-lg font-bold leading-tight tracking-tight text-[#101828] dark:text-white">
                   {t(language, 'appName')}
                 </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400">
                   {t(language, 'tagline')}
                 </p>
               </div>
             </div>
-            <select
-              value={language}
-              onChange={(e) => onChangeLanguage(e.target.value as Language)}
-              aria-label="Language"
-              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              {SUPPORTED_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (canInstall && onInstallApp) onInstallApp();
+                  else setShowInstallHint((v) => !v);
+                }}
+                title="Install App on Chrome / Android"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0755D9] shadow-sm transition hover:bg-[#EAF2FF] dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+              >
+                <Chrome className="h-3.5 w-3.5" />
+                <span>Install</span>
+              </button>
+
+              <select
+                value={language}
+                onChange={(e) => onChangeLanguage(e.target.value as Language)}
+                aria-label="Language"
+                className="rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#101828] shadow-sm focus:border-[#0755D9] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <Card className="border-slate-200/80 bg-white/95 p-5 shadow-xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:p-6">
-          {mode === 'login' || mode === 'register' ? (
-            <div className="mb-5 flex gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
-                className={`flex-1 rounded-lg py-2.5 text-sm font-semibold transition-all ${
-                  mode === 'login'
-                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {t(language, 'login')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError(null);
-                }}
-                className={`flex-1 rounded-lg py-2.5 text-sm font-semibold transition-all ${
-                  mode === 'register'
-                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-100'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {t(language, 'register')}
-              </button>
-            </div>
-          ) : (
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-bold">
-                {mode === 'verify-otp'
-                  ? 'Verify Email OTP'
-                  : mode === 'forgot-password'
-                    ? 'Forgot Password'
-                    : 'Reset Password'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                  setInfo(null);
-                }}
-                className="text-xs font-semibold text-brand-600 hover:underline"
-              >
-                Back to Sign In
-              </button>
-            </div>
-          )}
-
-          {error ? (
-            <div className="mb-4 rounded-xl border border-rose-200 bg-owed-50 px-3.5 py-2.5 text-xs font-medium text-owed-700">
-              {error}
-            </div>
-          ) : null}
-          {info ? (
-            <div className="mb-4 rounded-xl border border-blue-200 bg-brand-50 px-3.5 py-2.5 text-xs font-medium text-brand-700 break-all">
-              {info}
+          {showInstallHint ? (
+            <div className="animate-fade-slide rounded-xl border border-blue-200 bg-[#EAF2FF] px-3.5 py-2 text-xs text-[#0755D9]">
+              <strong>Install as App:</strong> In Chrome (on <code>https://</code> or{' '}
+              <code>localhost</code>), tap <strong>⋮ Menu → Install App</strong>. On iPhone Safari,
+              tap <strong>Share → Add to Home Screen</strong>.
             </div>
           ) : null}
 
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
-            {mode === 'verify-otp' ? (
-              <>
-                <p className="text-xs text-slate-500">
-                  Enter the 6-digit OTP sent to <strong>{email}</strong>
-                </p>
-                <input
-                  type="text"
-                  required
-                  maxLength={6}
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="6-digit OTP"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-center text-lg font-bold tracking-widest dark:border-slate-700 dark:bg-slate-800"
-                />
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  {loading ? 'Verifying...' : 'Verify & Continue'}
-                </Button>
-                <Button
+          <div className="animate-fade-slide rounded-[18px] border border-[#E2E8F0] bg-white p-5 shadow-xl shadow-slate-200/60 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none sm:p-6">
+            {mode === 'login' || mode === 'register' ? (
+              <div className="mb-4 flex gap-1 rounded-xl bg-[#F4F7FC] p-1 dark:bg-slate-800">
+                <button
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full"
-                  onClick={() =>
-                    void apiFetch<{ devOtp?: string }>('/auth/resend-otp', {
-                      method: 'POST',
-                      body: JSON.stringify({ email }),
-                    }).then((r) =>
-                      setInfo(r.devOtp ? `New Dev OTP: ${r.devOtp}` : 'New OTP sent to your email.'),
-                    )
-                  }
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition-all ${
+                    mode === 'login'
+                      ? 'bg-white text-[#101828] shadow-sm dark:bg-slate-900 dark:text-white'
+                      : 'text-[#64748B] hover:text-[#101828] dark:text-slate-400'
+                  }`}
                 >
-                  Resend OTP
-                </Button>
-              </>
-            ) : mode === 'forgot-password' ? (
-              <>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">
-                    Registered Email or Mobile Number
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="you@example.com or +91..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </div>
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  {loading ? 'Requesting...' : 'Request Reset Token'}
-                </Button>
-              </>
-            ) : mode === 'reset-password' ? (
-              <>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">Reset Token</label>
-                  <input
-                    type="text"
-                    required
-                    value={resetToken}
-                    onChange={(e) => setResetToken(e.target.value)}
-                    placeholder="Paste reset token"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">New Password</label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="8+ chars, A-Z, a-z, 0-9, !@#$"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  {loading ? 'Resetting...' : 'Reset Password'}
-                </Button>
-              </>
-            ) : mode === 'login' ? (
-              <>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">
-                    Email or Mobile Number
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="you@example.com or +91..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <label className="block text-xs font-semibold">Password</label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode('forgot-password');
-                        setError(null);
-                        setInfo(null);
-                      }}
-                      className="text-xs font-semibold text-brand-600 hover:underline"
-                    >
-                      Forgot Password?
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  {loading ? 'Signing in...' : t(language, 'login')}
-                </Button>
-              </>
+                  {t(language, 'login')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition-all ${
+                    mode === 'register'
+                      ? 'bg-white text-[#101828] shadow-sm dark:bg-slate-900 dark:text-white'
+                      : 'text-[#64748B] hover:text-[#101828] dark:text-slate-400'
+                  }`}
+                >
+                  {t(language, 'register')}
+                </button>
+              </div>
             ) : (
-              <>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">Full Name</label>
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="text-base font-bold">
+                  {mode === 'verify-otp'
+                    ? 'Verify Email OTP'
+                    : mode === 'forgot-password'
+                      ? 'Forgot Password'
+                      : 'Reset Password'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className="text-xs font-semibold text-[#0755D9] hover:underline"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            )}
+
+            {error ? (
+              <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700">
+                {error}
+              </div>
+            ) : null}
+            {info ? (
+              <div className="mb-3 break-all rounded-xl border border-blue-200 bg-[#EAF2FF] px-3.5 py-2 text-xs font-medium text-[#0755D9]">
+                {info}
+              </div>
+            ) : null}
+
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
+              {mode === 'verify-otp' ? (
+                <>
+                  <p className="text-xs text-[#64748B]">
+                    Enter the 6-digit OTP sent to <strong>{email}</strong>
+                  </p>
                   <input
                     type="text"
                     required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Your full name"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+                    maxLength={6}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    placeholder="000000"
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-center text-lg font-bold tracking-widest focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
                   />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">Email</label>
-                  <input
-                    type="email"
-                    required={!mobileNumber}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Button type="submit" size="lg" className="w-full bg-[#0755D9]" disabled={loading}>
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {loading ? 'Verifying...' : 'Verify & Continue'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    onClick={() =>
+                      void apiFetch<{ devOtp?: string }>('/auth/resend-otp', {
+                        method: 'POST',
+                        body: JSON.stringify({ email }),
+                      }).then((r) =>
+                        setInfo(r.devOtp ? `New Dev OTP: ${r.devOtp}` : 'New OTP sent to your email.'),
+                      )
+                    }
+                  >
+                    Resend OTP
+                  </Button>
+                </>
+              ) : mode === 'forgot-password' ? (
+                <>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold">Mobile (optional)</label>
+                    <label className="mb-1 block text-xs font-semibold">
+                      Registered Email or Mobile Number
+                    </label>
                     <input
-                      type="tel"
-                      value={mobileNumber}
-                      onChange={(e) => setMobileNumber(e.target.value)}
-                      placeholder="+9198..."
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold">Default Currency</label>
-                    <select
-                      value={defaultCurrency}
-                      onChange={(e) => setDefaultCurrency(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-                    >
-                      {SUPPORTED_CURRENCIES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">Password</label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
+                      type="text"
                       required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="8+ chars, A-Z, a-z, 0-9, !@#$"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-800"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="you@example.com or +91..."
+                      className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Must include uppercase, lowercase, number, and special symbol.
-                  </p>
-                </div>
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  {loading ? 'Creating account...' : t(language, 'register')}
-                </Button>
-              </>
-            )}
-          </form>
-        </Card>
+                  <Button type="submit" size="lg" className="w-full bg-[#0755D9]" disabled={loading}>
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {loading ? 'Sending...' : 'Send Reset OTP / Code'}
+                  </Button>
+                </>
+              ) : mode === 'reset-password' ? (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">Reset Code</label>
+                    <input
+                      type="text"
+                      required
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      placeholder="Paste reset code from email"
+                      className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">New Password</label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="8+ chars, A-Z, a-z, 0-9, !@#$"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 pr-10 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#101828]"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <Button type="submit" size="lg" className="w-full bg-[#0755D9]" disabled={loading}>
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {loading ? 'Resetting...' : 'Reset Password'}
+                  </Button>
+                </>
+              ) : mode === 'login' ? (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">
+                      Email or Mobile Number
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="you@example.com or +91..."
+                      className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm transition focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="block text-xs font-semibold">Password</label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('forgot-password');
+                          setError(null);
+                          setInfo(null);
+                        }}
+                        className="text-xs font-semibold text-[#0755D9] hover:underline"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 pr-10 text-sm transition focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#101828]"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#64748B] dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="rounded border-slate-300 text-[#0755D9] focus:ring-[#0755D9]"
+                    />
+                    <span>Remember me</span>
+                  </label>
+
+                  <Button type="submit" size="lg" className="w-full bg-[#0755D9] hover:bg-[#0645b5]" disabled={loading}>
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {loading ? 'Signing in...' : t(language, 'login')}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold">Full Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Your full name"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold">Email Address</label>
+                      <input
+                        type="email"
+                        required={!mobileNumber}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold">Mobile (optional)</label>
+                      <input
+                        type="tel"
+                        value={mobileNumber}
+                        onChange={(e) => setMobileNumber(e.target.value)}
+                        placeholder="+9198..."
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold">Default Currency</label>
+                      <select
+                        value={defaultCurrency}
+                        onChange={(e) => setDefaultCurrency(e.target.value)}
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                      >
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold">Password</label>
+                      <div className="relative">
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="8+ chars, A-Z, 0-9, !@#"
+                          className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 pr-9 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B]"
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold">Confirm Password</label>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Re-enter password"
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm focus:border-[#0755D9] focus:outline-none focus:ring-2 focus:ring-[#0755D9]/20 dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  {password ? (
+                    <div className="space-y-1">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                        <div
+                          className={`h-full transition-all ${passwordStrength.color} ${passwordStrength.width}`}
+                        />
+                      </div>
+                      <p className="text-[11px] text-[#64748B]">
+                        Strength: <strong>{passwordStrength.label}</strong> (needs A-Z, a-z, 0-9,
+                        symbol)
+                      </p>
+                    </div>
+                  ) : null}
+
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#64748B] dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => setAcceptedTerms(e.target.checked)}
+                      className="rounded border-slate-300 text-[#0755D9] focus:ring-[#0755D9]"
+                    />
+                    <span>I agree to the Terms & Conditions</span>
+                  </label>
+
+                  <Button type="submit" size="lg" className="w-full bg-[#0755D9] hover:bg-[#0645b5]" disabled={loading}>
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {loading ? 'Creating account...' : t(language, 'register')}
+                  </Button>
+                </>
+              )}
+            </form>
+          </div>
         </div>
       </div>
     </div>
