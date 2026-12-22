@@ -112,11 +112,16 @@ async function main() {
   });
   await waitForPort(BACKEND_PORT, 'Backend', 25);
 
+  if (!existsSync(resolve(FRONTEND_DIR, 'dist/index.html'))) {
+    console.log('[INFO] Building frontend...');
+    execSync('npm run build', { cwd: FRONTEND_DIR, stdio: 'inherit' });
+  }
+
   console.log('[INFO] Starting Frontend on port 5173...');
   const viteBin = resolve(FRONTEND_DIR, 'node_modules/vite/bin/vite.js');
   pids.frontendPid = spawnDetached(
     'node',
-    [viteBin, '--host', '0.0.0.0', '--port', String(FRONTEND_PORT)],
+    [viteBin, 'preview', '--host', '0.0.0.0', '--port', String(FRONTEND_PORT)],
     FRONTEND_DIR,
   );
   await waitForPort(FRONTEND_PORT, 'Frontend', 25);
