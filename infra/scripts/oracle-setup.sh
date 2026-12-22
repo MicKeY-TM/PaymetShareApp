@@ -23,8 +23,11 @@ if [ "$(swapon --show | wc -l)" -eq 0 ] && [ "$(free -m | awk '/^Mem:/{print $2}
   sudo swapon /swapfile
   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
 fi
-sudo apt-get update -y
-sudo apt-get install -y curl git openssl iptables-persistent || sudo apt-get install -y curl git openssl
+export DEBIAN_FRONTEND=noninteractive
+sudo -E apt-get update -y
+echo iptables-persistent iptables-persistent/autosave_v4 boolean true | sudo debconf-set-selections || true
+echo iptables-persistent iptables-persistent/autosave_v6 boolean true | sudo debconf-set-selections || true
+sudo -E apt-get install -y curl git openssl iptables-persistent || sudo -E apt-get install -y curl git openssl
 sudo ufw allow 22/tcp || true
 sudo ufw allow 80/tcp || true
 sudo ufw allow 443/tcp || true
@@ -85,8 +88,9 @@ MAX_UPLOAD_BYTES=5242880
 EOF
 fi
 
-echo "=== [5/7] Building and starting containers ==="
-$DOCKER compose up -d --build
+echo "=== [5/7] Building and starting containers (this takes ~3-5 mins on 1GB VM) ==="
+$DOCKER compose build --progress=plain
+$DOCKER compose up -d
 sleep 5
 
 echo "=== [6/7] Requesting Free Let's Encrypt SSL for ${DOMAIN} ==="
