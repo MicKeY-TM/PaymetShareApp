@@ -58,15 +58,27 @@ export function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [draftCount, setDraftCount] = useState(getOfflineDrafts().length);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => (window.__deferredInstallPrompt as BeforeInstallPromptEvent | undefined) ?? null,
+  );
 
   useEffect(() => {
+    const syncPrompt = () => {
+      if (window.__deferredInstallPrompt) {
+        setInstallPrompt(window.__deferredInstallPrompt as BeforeInstallPromptEvent);
+      }
+    };
     const handler = (e: Event) => {
       e.preventDefault();
+      window.__deferredInstallPrompt = e;
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
     window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
+    window.addEventListener('pymet:install-ready', syncPrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handler);
+      window.removeEventListener('pymet:install-ready', syncPrompt);
+    };
   }, []);
 
   useEffect(() => {
@@ -173,11 +185,31 @@ export function App() {
 
   if (!user) {
     return (
-      <AuthView
-        language={language}
-        onChangeLanguage={setLanguage}
-        onAuthenticated={(u) => setUser(u)}
-      />
+      <>
+        {installPrompt ? (
+          <div className="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-2 bg-brand-600 px-4 py-2 text-xs text-white shadow-md">
+            <span className="font-medium">Install PymetSharing App on your device</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                void installPrompt.prompt();
+                void installPrompt.userChoice.then(() => {
+                  window.__deferredInstallPrompt = null;
+                  setInstallPrompt(null);
+                });
+              }}
+            >
+              Install App
+            </Button>
+          </div>
+        ) : null}
+        <AuthView
+          language={language}
+          onChangeLanguage={setLanguage}
+          onAuthenticated={(u) => setUser(u)}
+        />
+      </>
     );
   }
 
