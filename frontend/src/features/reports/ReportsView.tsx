@@ -1,3 +1,4 @@
+import { Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -29,10 +30,76 @@ export function ReportsView() {
     URL.revokeObjectURL(href);
   }
 
+  const selectedGroupName =
+    groups.find((g) => g.id === selectedGroupId)?.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'group';
+
   return (
     <div className="space-y-6">
       <Card>
-        <h3 className="mb-3 text-sm font-bold text-slate-900">Personal Finance Exports</h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold">Tally-Style Group Ledger Statement</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Complete member balances, expense vouchers, and approved settlements
+            </p>
+          </div>
+          <select
+            value={selectedGroupId}
+            onChange={(e) => setSelectedGroupId(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+          >
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        {selectedGroupId ? (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() =>
+                void download(
+                  `/reports/group/${selectedGroupId}/tally?format=pdf`,
+                  `tally-${selectedGroupName}.pdf`,
+                )
+              }
+            >
+              <Download className="h-3.5 w-3.5" /> Tally PDF
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                void download(
+                  `/reports/group/${selectedGroupId}/tally?format=xlsx`,
+                  `tally-${selectedGroupName}.xlsx`,
+                )
+              }
+            >
+              <Download className="h-3.5 w-3.5" /> Tally Excel
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                void download(
+                  `/reports/group/${selectedGroupId}/tally?format=csv`,
+                  `tally-${selectedGroupName}.csv`,
+                )
+              }
+            >
+              <Download className="h-3.5 w-3.5" /> Tally CSV
+            </Button>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">Join or create a group to export Tally reports.</p>
+        )}
+      </Card>
+
+      <Card>
+        <h3 className="mb-3 text-sm font-bold">Personal Finance Exports</h3>
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -56,56 +123,6 @@ export function ReportsView() {
             Export PDF
           </Button>
         </div>
-      </Card>
-
-      <Card>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">Group Expense Exports</h3>
-          <select
-            value={selectedGroupId}
-            onChange={(e) => setSelectedGroupId(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
-          >
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        {selectedGroupId ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() =>
-                void download(`/reports/group/${selectedGroupId}/export?format=csv`, 'group.csv')
-              }
-            >
-              Export CSV
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() =>
-                void download(`/reports/group/${selectedGroupId}/export?format=xlsx`, 'group.xlsx')
-              }
-            >
-              Export Excel
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() =>
-                void download(`/reports/group/${selectedGroupId}/export?format=pdf`, 'group.pdf')
-              }
-            >
-              Export PDF
-            </Button>
-          </div>
-        ) : (
-          <p className="text-sm text-slate-500">Join or create a group to export group reports.</p>
-        )}
       </Card>
     </div>
   );

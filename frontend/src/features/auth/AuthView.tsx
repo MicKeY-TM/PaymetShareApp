@@ -151,37 +151,62 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-blue-50/40 to-slate-100 p-4 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <div className="w-full max-w-md space-y-5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-600 text-xl font-bold text-white shadow-sm">
-              P
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-600/10 via-slate-50 to-emerald-500/10 p-4 dark:from-slate-950 dark:via-slate-900 dark:to-blue-950/30">
+      <div className="grid w-full max-w-4xl grid-cols-1 items-center gap-6 md:grid-cols-12">
+        <div className="hidden space-y-5 md:col-span-5 md:block">
+          <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-3 py-1 text-xs font-semibold text-brand-700 shadow-sm dark:border-blue-900 dark:bg-slate-900/80 dark:text-blue-300">
+            Smart Group Expense & Tally Ledger
+          </div>
+          <h2 className="text-3xl font-extrabold leading-tight tracking-tight text-slate-900 dark:text-white">
+            Split bills fairly. Settle with confidence.
+          </h2>
+          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            Track group trips, room sharing, and private personal finances with exact integer ledger
+            math, two-party settlement approvals, and instant sync across mobile & desktop.
+          </p>
+          <div className="space-y-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <div className="rounded-xl bg-white/80 px-3.5 py-2.5 shadow-sm dark:bg-slate-900/80">
+              6 Split Modes · Multi-Payer · Live Preview
             </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                {t(language, 'appName')}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {t(language, 'tagline')}
-              </p>
+            <div className="rounded-xl bg-white/80 px-3.5 py-2.5 shadow-sm dark:bg-slate-900/80">
+              Two-Party Settlement Approval & Tally PDF/Excel
+            </div>
+            <div className="rounded-xl bg-white/80 px-3.5 py-2.5 shadow-sm dark:bg-slate-900/80">
+              Installable Android & iOS Mobile App (PWA)
             </div>
           </div>
-          <select
-            value={language}
-            onChange={(e) => onChangeLanguage(e.target.value as Language)}
-            aria-label="Language"
-            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            {SUPPORTED_LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.label}
-              </option>
-            ))}
-          </select>
         </div>
 
-        <Card className="p-5 sm:p-6">
+        <div className="w-full space-y-4 md:col-span-7">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-600 to-brand-700 text-xl font-bold text-white shadow-md">
+                P
+              </div>
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                  {t(language, 'appName')}
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t(language, 'tagline')}
+                </p>
+              </div>
+            </div>
+            <select
+              value={language}
+              onChange={(e) => onChangeLanguage(e.target.value as Language)}
+              aria-label="Language"
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {SUPPORTED_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <Card className="border-slate-200/80 bg-white/95 p-5 shadow-xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:p-6">
           {mode === 'login' || mode === 'register' ? (
             <div className="mb-5 flex gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
               <button
@@ -473,6 +498,7 @@ export function AuthView({ language, onChangeLanguage, onAuthenticated }: AuthVi
             )}
           </form>
         </Card>
+        </div>
       </div>
     </div>
   );

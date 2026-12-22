@@ -1,8 +1,10 @@
 import {
   Archive,
   ArrowLeft,
+  Download,
   Flag,
   MessageSquare,
+  MoreVertical,
   Pencil,
   Plus,
   Send,
@@ -147,6 +149,8 @@ export function GroupWorkspaceView({
   const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
   const [reportingExpenseId, setReportingExpenseId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showReversedHistory, setShowReversedHistory] = useState(false);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'code' | null>(null);
   const [editGroupName, setEditGroupName] = useState('');
@@ -292,13 +296,30 @@ export function GroupWorkspaceView({
   const myRole = detail.members.find((m) => m.userId === currentUserId)?.role;
   const isAdminOrOwner = myRole === 'OWNER' || myRole === 'ADMIN';
   const myBalance = ledger.balances.find((b) => b.userId === currentUserId);
-  const totalExpensesMinor = expenses
-    .filter((e) => e.status === 'POSTED' && !e.isPersonalOnly)
+  const activeExpenses = expenses.filter((e) => e.status === 'POSTED');
+  const reversedExpenses = expenses.filter((e) => e.status !== 'POSTED');
+  const totalExpensesMinor = activeExpenses
+    .filter((e) => !e.isPersonalOnly)
     .reduce((acc, e) => acc + BigInt(e.amountMinor), 0n);
+
+  async function downloadTally(format: 'pdf' | 'xlsx' | 'csv') {
+    const tokens = getStoredTokens();
+    const res = await fetch(`/api/v1/reports/group/${groupId}/tally?format=${format}`, {
+      headers: tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = `tally-${detail?.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'group'}.${format}`;
+    a.click();
+    URL.revokeObjectURL(href);
+  }
 
   const tabs: Array<{ id: SectionTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
-    { id: 'expenses', label: `Expenses (${expenses.length})` },
+    { id: 'expenses', label: `Expenses (${activeExpenses.length})` },
     { id: 'members', label: `Members (${detail.members.length})` },
     { id: 'chat', label: 'Chat' },
     { id: 'settlements', label: 'Settlements' },
@@ -415,12 +436,22 @@ export function GroupWorkspaceView({
           </div>
 
           <Card>
-            <h3 className="mb-3 text-sm font-bold">Recent Transactions</h3>
-            {expenses.length === 0 ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">Recent Transactions</h3>
+              <div className="flex gap-2">
+                <Button size="sm" variant="secondary" onClick={() => void downloadTally('pdf')}>
+                  <Download className="h-3.5 w-3.5" /> Tally PDF
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void downloadTally('xlsx')}>
+                  <Download className="h-3.5 w-3.5" /> Tally Excel
+                </Button>
+              </div>
+            </div>
+            {activeExpenses.length === 0 ? (
               <p className="text-sm text-slate-500">No expenses yet. Tap Add Expense above.</p>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {expenses.slice(0, 5).map((ex) => (
+                {activeExpenses.slice(0, 5).map((ex) => (
                   <div key={ex.id} className="flex items-center justify-between py-2.5 text-sm">
                     <div className="min-w-0">
                       <p className="truncate font-semibold">{ex.title}</p>
@@ -444,18 +475,69 @@ export function GroupWorkspaceView({
       {section === 'expenses' ? (
         <Card>
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-bold">All Group Expenses</h3>
-            {!detail.isArchived ? (
-              <Button size="sm" onClick={() => setShowAddExpense(true)}>
-                <Plus className="h-4 w-4" /> Add Expense
-              </Button>
-            ) : null}
+            <h3 className="text-sm font-bold">
+              {showReversedHistory ? 'Deleted / Reversed History' : 'Group Expenses'}
+            </h3>
+            <div className="relative flex items-center gap-2">
+              {!detail.isArchived ? (
+                <Button size="sm" onClick={() => setShowAddExpense(true)}>
+                  <Plus className="h-4 w-4" /> Add Expense
+                </Button>
+              ) : null}
+              <button
+                type="button"
+                aria-label="More expense options"
+                onClick={() => setShowMoreMenu((v) => !v)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+              {showMoreMenu ? (
+                <div className="absolute right-0 top-11 z-30 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReversedHistory((v) => !v);
+                      setShowMoreMenu(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span>
+                      {showReversedHistory ? 'Back to Active Expenses' : 'Deleted / Reversed History'}
+                    </span>
+                    <Badge tone="neutral">{reversedExpenses.length}</Badge>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      void downloadTally('pdf');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download Tally PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      void downloadTally('xlsx');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download Tally Excel
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </div>
-          {expenses.length === 0 ? (
-            <p className="text-sm text-slate-500">No expenses yet.</p>
+          {(showReversedHistory ? reversedExpenses : activeExpenses).length === 0 ? (
+            <p className="text-sm text-slate-500">
+              {showReversedHistory ? 'No deleted or reversed expenses.' : 'No expenses yet.'}
+            </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {expenses.map((ex) => (
+              {(showReversedHistory ? reversedExpenses : activeExpenses).map((ex) => (
                 <div
                   key={ex.id}
                   className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
@@ -496,15 +578,15 @@ export function GroupWorkspaceView({
                               size="sm"
                               variant="ghost"
                               onClick={() => {
-                                if (window.confirm(`Void / Delete "${ex.title}"?`)) {
+                                if (window.confirm(`Delete "${ex.title}" from group expenses?`)) {
                                   void apiFetch(`/expenses/${ex.id}/reverse`, {
                                     method: 'POST',
-                                    body: JSON.stringify({ reason: 'Voided by member' }),
+                                    body: JSON.stringify({ reason: 'Deleted by member' }),
                                   }).then(() => loadAll());
                                 }
                               }}
                             >
-                              <Trash2 className="h-3.5 w-3.5" /> Void
+                              <Trash2 className="h-3.5 w-3.5" /> Delete
                             </Button>
                           </>
                         ) : null}

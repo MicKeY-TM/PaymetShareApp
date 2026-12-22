@@ -63,6 +63,44 @@ export class ReportsController {
     return res.send(csv);
   }
 
+  @Get('group/:groupId/tally')
+  async exportTallyStatement(
+    @CurrentUser() user: AuthUser,
+    @Param('groupId') groupId: string,
+    @Query('format') format: 'pdf' | 'xlsx' | 'csv' = 'pdf',
+    @Res() res: Response,
+  ) {
+    const data = await this.reportsService.getTallyStatement(groupId, user.userId);
+    const safeName = data.groupName.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+    if (format === 'xlsx') {
+      const buf = await this.reportsService.tallyToExcelBuffer(data);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}.xlsx"`);
+      return res.send(buf);
+    }
+
+    if (format === 'csv') {
+      const header = 'VoucherNo,Date,Particulars,Category,PaidBy,Split,Amount,Currency';
+      const lines = data.vouchers.map((v) =>
+        [v.voucherNo, v.date, v.particulars, v.category, v.paidBy, v.splitMethod, v.amount, data.currencyCode]
+          .map((x) => `"${String(x).replace(/"/g, '""')}"`)
+          .join(','),
+      );
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}.csv"`);
+      return res.send([header, ...lines].join('\n'));
+    }
+
+    const buf = await this.reportsService.tallyToPdfBuffer(data);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}.pdf"`);
+    return res.send(buf);
+  }
+
   @Get('personal')
   personalReport(
     @CurrentUser() user: AuthUser,

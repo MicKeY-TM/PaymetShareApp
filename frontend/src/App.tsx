@@ -29,6 +29,11 @@ interface NotificationItem {
   createdAt: string;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 function parseRoute(pathname: string): { tab: NavTab; groupId: string | null } {
   const match = pathname.match(/^\/groups\/([^/]+)$/);
   if (match) return { tab: 'groups', groupId: match[1] };
@@ -53,6 +58,16 @@ export function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [draftCount, setDraftCount] = useState(getOfflineDrafts().length);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -179,6 +194,21 @@ export function App() {
       unreadNotifications={unreadCount}
     >
       <div className="space-y-4">
+        {installPrompt ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-brand-50 px-4 py-2.5 text-xs text-brand-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+            <span className="font-medium">Install PymetSharing as a mobile/desktop app</span>
+            <Button
+              size="sm"
+              onClick={() => {
+                void installPrompt.prompt();
+                void installPrompt.userChoice.then(() => setInstallPrompt(null));
+              }}
+            >
+              Install App
+            </Button>
+          </div>
+        ) : null}
+
         {!isOnline ? (
           <div className="rounded-xl border border-amber-200 bg-pending-50 px-4 py-2.5 text-xs font-medium text-pending-700">
             {t(language, 'offlineBanner')}
