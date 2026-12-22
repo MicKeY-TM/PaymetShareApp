@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    command: postgres -c shared_buffers=64MB -c work_mem=4MB -c max_connections=50
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-pymet_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
@@ -24,6 +25,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      NODE_OPTIONS: --max-old-space-size=384
       DATABASE_URL: postgresql://${POSTGRES_USER:-pymet_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pymet_sharing}?schema=public
       CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required}
