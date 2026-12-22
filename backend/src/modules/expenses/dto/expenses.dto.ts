@@ -109,3 +109,52 @@ export class ReverseExpenseDto {
   @MaxLength(255)
   reason?: string;
 }
+
+export class UpdateExpenseDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  title!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  description?: string;
+
+  @IsString()
+  amountMinor!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  category!: string;
+
+  @IsDateString()
+  expenseDate!: string;
+
+  @IsEnum(SplitMethod)
+  splitMethod!: SplitMethod;
+
+  @IsOptional()
+  @IsBoolean()
+  isPersonalOnly?: boolean;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => PayerInputDto)
+  payers!: PayerInputDto[];
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => SplitInputDto)
+  splits!: SplitInputDto[];
+}
+
+export class ReportExpenseDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason!: string;
+}

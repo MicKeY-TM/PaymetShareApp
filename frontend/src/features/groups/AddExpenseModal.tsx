@@ -10,12 +10,32 @@ interface MemberOption {
   fullName: string;
 }
 
+interface EditableExpense {
+  id: string;
+  title: string;
+  description: string | null;
+  amountMinor: string;
+  category: string;
+  splitMethod: string;
+  isPersonalOnly: boolean;
+  expenseDate: string;
+  payers: Array<{ userId: string; paidAmountMinor: string }>;
+  splits?: Array<{
+    userId: string;
+    owedAmountMinor: string;
+    shareWeight: number | null;
+    percentageBps: number | null;
+    isParticipant: boolean;
+  }>;
+}
+
 interface AddExpenseModalProps {
   groupId: string;
   currencyCode: string;
   minorUnitDigits: number;
   currentUserId: string;
   members: MemberOption[];
+  initialExpense?: EditableExpense | null;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -52,24 +72,73 @@ export function AddExpenseModal({
   minorUnitDigits,
   currentUserId,
   members,
+  initialExpense,
   onClose,
   onSaved,
 }: AddExpenseModalProps) {
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState('Meals');
-  const [description, setDescription] = useState('');
-  const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [splitMethod, setSplitMethod] = useState<SplitMethodType>('EQUAL');
-  const [multiPayer, setMultiPayer] = useState(false);
-  const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>({});
-  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(members.map((m) => [m.userId, true])),
+  const formatMinorForInput = (minorStr: string) => {
+    const val = BigInt(minorStr || '0');
+    if (minorUnitDigits === 0) return val.toString();
+    const div = 10n ** BigInt(minorUnitDigits);
+    return `${(val / div).toString()}.${(val % div).toString().padStart(minorUnitDigits, '0')}`;
+  };
+
+  const [title, setTitle] = useState(initialExpense?.title ?? '');
+  const [amount, setAmount] = useState(
+    initialExpense ? formatMinorForInput(initialExpense.amountMinor) : '',
   );
-  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>({});
-  const [percentages, setPercentages] = useState<Record<string, string>>({});
+  const [category, setCategory] = useState(initialExpense?.category ?? 'Meals');
+  const [description, setDescription] = useState(initialExpense?.description ?? '');
+  const [expenseDate, setExpenseDate] = useState(
+    initialExpense?.expenseDate ? initialExpense.expenseDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
+  );
+  const [splitMethod, setSplitMethod] = useState<SplitMethodType>(
+    (initialExpense?.splitMethod as SplitMethodType) ?? 'EQUAL',
+  );
+  const [multiPayer, setMultiPayer] = useState((initialExpense?.payers?.length ?? 0) > 1);
+  const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>(() =>
+    initialExpense?.payers
+      ? Object.fromEntries(
+          initialExpense.payers.map((p) => [p.userId, formatMinorForInput(p.paidAmountMinor)]),
+        )
+      : {},
+  );
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>(() =>
+    initialExpense?.splits
+      ? Object.fromEntries(
+          members.map((m) => {
+            const sp = initialExpense.splits?.find((s) => s.userId === m.userId);
+            return [m.userId, sp ? sp.isParticipant : false];
+          }),
+        )
+      : Object.fromEntries(members.map((m) => [m.userId, true])),
+  );
+  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
+    initialExpense?.splits
+      ? Object.fromEntries(
+          initialExpense.splits.map((s) => [s.userId, formatMinorForInput(s.owedAmountMinor)]),
+        )
+      : {},
+  );
+  const [percentages, setPercentages] = useState<Record<string, string>>(() =>
+    initialExpense?.splits
+      ? Object.fromEntries(
+          initialExpense.splits.map((s) => [
+            s.userId,
+            s.percentageBps != null ? (s.percentageBps / 100).toString() : '',
+          ]),
+        )
+      : {},
+  );
   const [shares, setShares] = useState<Record<string, string>>(() =>
-    Object.fromEntries(members.map((m) => [m.userId, '1'])),
+    initialExpense?.splits
+      ? Object.fromEntries(
+          initialExpense.splits.map((s) => [
+            s.userId,
+            s.shareWeight != null ? (s.shareWeight / 1000).toString() : '1',
+          ]),
+        )
+      : Object.fromEntries(members.map((m) => [m.userId, '1'])),
   );
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -302,6 +371,25 @@ export function AddExpenseModal({
         splits,
       };
 
+      if (initialExpense) {
+        await apiFetch(`/expenses/${initialExpense.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            title: payload.title,
+            description: payload.description,
+            amountMinor: payload.amountMinor,
+            category: payload.category,
+            expenseDate: payload.expenseDate,
+            splitMethod: payload.splitMethod,
+            isPersonalOnly: payload.isPersonalOnly,
+            payers: payload.payers,
+            splits: payload.splits,
+          }),
+        });
+        onSaved();
+        return;
+      }
+
       if (!navigator.onLine) {
         saveOfflineDraft({ idempotencyKey, createdAt: new Date().toISOString(), payload });
         onSaved();
@@ -331,7 +419,9 @@ export function AddExpenseModal({
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
       <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-4 shadow-xl dark:bg-slate-900 sm:rounded-3xl sm:p-6">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-bold">Add Expense ({currencyCode})</h2>
+          <h2 className="text-lg font-bold">
+            {initialExpense ? `Edit Expense (${currencyCode})` : `Add Expense (${currencyCode})`}
+          </h2>
           <button
             type="button"
             onClick={onClose}

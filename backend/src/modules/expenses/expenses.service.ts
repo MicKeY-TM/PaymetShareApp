@@ -16,7 +16,14 @@ import {
 } from '../../common/money';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GroupsService } from '../groups/groups.service';
-import type { CreateExpenseDto, ReverseExpenseDto, SplitInputDto } from './dto/expenses.dto';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import type {
+  CreateExpenseDto,
+  ReportExpenseDto,
+  ReverseExpenseDto,
+  SplitInputDto,
+  UpdateExpenseDto,
+} from './dto/expenses.dto';
 
 export interface ComputedSplit {
   userId: string;
@@ -185,6 +192,7 @@ export class ExpensesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly groupsService: GroupsService,
+    private readonly realtime?: RealtimeGateway,
   ) {}
 
   async createExpense(actorId: string, dto: CreateExpenseDto) {
@@ -331,6 +339,11 @@ export class ExpensesService {
         },
       });
 
+      this.realtime?.emitToGroup(dto.groupId, 'group:updated', {
+        eventType: 'EXPENSE_CREATED',
+        expenseId: expense.id,
+      });
+
       return this.serializeExpense(expense);
     });
   }
@@ -418,8 +431,205 @@ export class ExpensesService {
         },
       });
 
+      this.realtime?.emitToGroup(expense.groupId, 'group:updated', {
+        eventType: 'EXPENSE_REVERSED',
+        expenseId: expense.id,
+      });
+
       return { reversed: true, expenseId: expense.id };
     });
+  }
+
+  async updateExpense(expenseId: string, actorId: string, dto: UpdateExpenseDto) {
+    const existing = await this.prisma.expense.findUnique({ where: { id: expenseId } });
+    if (!existing) throw new NotFoundException('Expense not found');
+    if (existing.status !== 'POSTED') {
+      throw new ConflictException(`Cannot edit expense in status ${existing.status}`);
+    }
+
+    const member = await this.groupsService.assertActiveMember(existing.groupId, actorId, 'MEMBER');
+    const isAdminOrOwner = member.role === 'ADMIN' || member.role === 'OWNER';
+    if (existing.createdById !== actorId && !isAdminOrOwner) {
+      throw new ForbiddenException('Only the expense creator or group admin can edit this expense');
+    }
+
+    const amountMinor = BigInt(dto.amountMinor);
+    if (amountMinor <= 0n) throw new BadRequestException('Expense amount must be positive');
+
+    const payerSum = dto.payers.reduce((acc, p) => {
+      const amt = BigInt(p.paidAmountMinor);
+      if (amt <= 0n) throw new BadRequestException('Payer amount must be positive');
+      return acc + amt;
+    }, 0n);
+    if (payerSum !== amountMinor) {
+      throw new BadRequestException('Total paid must equal expense amount');
+    }
+    if (dto.payers.length === 1 && dto.payers[0].userId !== existing.createdById && !isAdminOrOwner) {
+      throw new ForbiddenException('Single-payer expense must belong to the creator');
+    }
+
+    const isPersonalOnly = Boolean(dto.isPersonalOnly) || dto.splitMethod === 'PERSONAL';
+    const computedSplits = computeSplits(amountMinor, dto.splitMethod, dto.splits);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.ledgerEntry.deleteMany({ where: { expenseId } });
+      await tx.expensePayer.deleteMany({ where: { expenseId } });
+      await tx.expenseSplit.deleteMany({ where: { expenseId } });
+
+      const expense = await tx.expense.update({
+        where: { id: expenseId },
+        data: {
+          title: dto.title.trim(),
+          description: dto.description?.trim(),
+          amountMinor,
+          category: dto.category.trim(),
+          expenseDate: new Date(dto.expenseDate),
+          splitMethod: dto.splitMethod,
+          isPersonalOnly,
+          lastModifiedById: actorId,
+          version: { increment: 1 },
+          payers: {
+            create: dto.payers.map((p) => ({
+              userId: p.userId,
+              paidAmountMinor: BigInt(p.paidAmountMinor),
+            })),
+          },
+          splits: {
+            create: computedSplits.map((s) => ({
+              userId: s.userId,
+              owedAmountMinor: s.owedAmountMinor,
+              shareWeight: s.shareWeight,
+              percentageBps: s.percentageBps,
+              isParticipant: s.isParticipant,
+            })),
+          },
+        },
+        include: { payers: true, splits: true },
+      });
+
+      if (!isPersonalOnly) {
+        await tx.ledgerEntry.createMany({
+          data: [
+            ...dto.payers.map((p) => ({
+              groupId: existing.groupId,
+              userId: p.userId,
+              expenseId: expense.id,
+              entryType: 'EXPENSE_PAID' as const,
+              currencyCode: existing.currencyCode,
+              amountMinor: BigInt(p.paidAmountMinor),
+              description: `Paid for: ${expense.title}`,
+            })),
+            ...computedSplits
+              .filter((s) => s.owedAmountMinor > 0n)
+              .map((s) => ({
+                groupId: existing.groupId,
+                userId: s.userId,
+                expenseId: expense.id,
+                entryType: 'EXPENSE_SHARE' as const,
+                currencyCode: existing.currencyCode,
+                amountMinor: -s.owedAmountMinor,
+                description: `Share of: ${expense.title}`,
+              })),
+          ],
+        });
+      }
+
+      await tx.groupActivity.create({
+        data: {
+          groupId: existing.groupId,
+          actorId,
+          action: 'EXPENSE_UPDATED',
+          entityType: 'EXPENSE',
+          entityId: expense.id,
+          summary: `Edited expense "${expense.title}" (${amountMinor.toString()} ${existing.currencyCode})`,
+          changesJson: {
+            previousTitle: existing.title,
+            previousAmountMinor: existing.amountMinor.toString(),
+            newTitle: expense.title,
+            newAmountMinor: amountMinor.toString(),
+          },
+        },
+      });
+
+      const updatedGroup = await tx.group.update({
+        where: { id: existing.groupId },
+        data: { syncSequence: { increment: 1 } },
+        select: { syncSequence: true },
+      });
+
+      await tx.syncEvent.create({
+        data: {
+          groupId: existing.groupId,
+          sequence: updatedGroup.syncSequence,
+          eventType: 'EXPENSE_UPDATED',
+          payloadJson: { expenseId: expense.id },
+        },
+      });
+
+      return expense;
+    });
+
+    this.realtime?.emitToGroup(existing.groupId, 'group:updated', {
+      eventType: 'EXPENSE_UPDATED',
+      expenseId: updated.id,
+    });
+
+    return this.serializeExpense(updated);
+  }
+
+  async reportExpense(expenseId: string, actorId: string, dto: ReportExpenseDto) {
+    const expense = await this.prisma.expense.findUnique({ where: { id: expenseId } });
+    if (!expense) throw new NotFoundException('Expense not found');
+    await this.groupsService.assertActiveMember(expense.groupId, actorId);
+
+    const admins = await this.prisma.groupMember.findMany({
+      where: { groupId: expense.groupId, status: 'ACTIVE', role: { in: ['OWNER', 'ADMIN'] } },
+      select: { userId: true },
+    });
+
+    const recipientIds = Array.from(
+      new Set([expense.createdById, ...admins.map((a) => a.userId)]),
+    ).filter((id) => id !== actorId);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.groupActivity.create({
+        data: {
+          groupId: expense.groupId,
+          actorId,
+          action: 'EXPENSE_REPORTED',
+          entityType: 'EXPENSE',
+          entityId: expense.id,
+          summary: `Reported issue on "${expense.title}": ${dto.reason.trim()}`,
+        },
+      });
+
+      if (recipientIds.length > 0) {
+        await tx.notification.createMany({
+          data: recipientIds.map((uid) => ({
+            userId: uid,
+            groupId: expense.groupId,
+            type: 'EXPENSE_UPDATED',
+            titleKey: 'notification.expense_reported.title',
+            bodyKey: 'notification.expense_reported.body',
+            paramsJson: {
+              expenseId: expense.id,
+              title: expense.title,
+              reason: dto.reason.trim(),
+            },
+          })),
+        });
+      }
+    });
+
+    this.realtime?.emitToGroup(expense.groupId, 'group:updated', {
+      eventType: 'EXPENSE_REPORTED',
+      expenseId: expense.id,
+    });
+    for (const uid of recipientIds) {
+      this.realtime?.emitToUser(uid, 'notification', { expenseId: expense.id });
+    }
+
+    return { reported: true, expenseId: expense.id };
   }
 
   async attachReceipt(

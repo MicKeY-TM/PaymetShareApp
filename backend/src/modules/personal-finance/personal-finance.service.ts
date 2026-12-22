@@ -90,6 +90,29 @@ export class PersonalFinanceService {
     return { voided: true };
   }
 
+  async updateTransaction(userId: string, transactionId: string, dto: CreatePersonalTransactionDto) {
+    const existing = await this.prisma.personalTransaction.findFirst({
+      where: { id: transactionId, userId, isVoided: false },
+    });
+    if (!existing) throw new NotFoundException('Transaction not found');
+    const amountMinor = BigInt(dto.amountMinor);
+    if (amountMinor <= 0n) throw new BadRequestException('Amount must be positive');
+
+    const updated = await this.prisma.personalTransaction.update({
+      where: { id: existing.id },
+      data: {
+        type: dto.type,
+        title: dto.title.trim(),
+        notes: dto.notes?.trim(),
+        amountMinor,
+        currencyCode: (dto.currencyCode ?? existing.currencyCode).toUpperCase(),
+        occurredAt: new Date(dto.occurredAt),
+      },
+      include: { category: true },
+    });
+    return { ...updated, amountMinor: updated.amountMinor.toString() };
+  }
+
   async upsertBudget(userId: string, dto: UpsertBudgetDto) {
     const limitMinor = BigInt(dto.limitMinor);
     if (limitMinor <= 0n) throw new BadRequestException('Budget limit must be positive');

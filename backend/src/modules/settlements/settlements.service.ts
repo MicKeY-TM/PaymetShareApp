@@ -8,6 +8,7 @@ import {
 import { SettlementStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GroupsService } from '../groups/groups.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import type {
   ApproveSettlementDto,
   CancelSettlementDto,
@@ -21,6 +22,7 @@ export class SettlementsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly groupsService: GroupsService,
+    private readonly realtime?: RealtimeGateway,
   ) {}
 
   async createRequest(actorId: string, dto: CreateSettlementDto) {
@@ -180,6 +182,10 @@ export class SettlementsService {
       });
 
       const latest = await tx.settlement.findUniqueOrThrow({ where: { id: settlementId } });
+      this.realtime?.emitToGroup(settlement.groupId, 'group:updated', {
+        eventType: 'SETTLEMENT_APPROVED',
+        settlementId,
+      });
       return this.serialize(latest);
     });
   }
@@ -285,6 +291,10 @@ export class SettlementsService {
       });
 
       const latest = await tx.settlement.findUniqueOrThrow({ where: { id: settlementId } });
+      this.realtime?.emitToGroup(settlement.groupId, 'group:updated', {
+        eventType: 'SETTLEMENT_APPROVED',
+        settlementId,
+      });
       return this.serialize(latest);
     });
   }
@@ -348,6 +358,10 @@ export class SettlementsService {
       });
 
       const latest = await tx.settlement.findUniqueOrThrow({ where: { id: settlementId } });
+      this.realtime?.emitToGroup(settlement.groupId, 'group:updated', {
+        eventType: 'SETTLEMENT_APPROVED',
+        settlementId,
+      });
       return this.serialize(latest);
     });
   }
@@ -394,6 +408,10 @@ export class SettlementsService {
       });
 
       const latest = await tx.settlement.findUniqueOrThrow({ where: { id: settlementId } });
+      this.realtime?.emitToGroup(settlement.groupId, 'group:updated', {
+        eventType: 'SETTLEMENT_APPROVED',
+        settlementId,
+      });
       return this.serialize(latest);
     });
   }

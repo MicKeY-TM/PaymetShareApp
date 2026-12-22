@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   UploadedFile,
   UseGuards,
@@ -12,7 +13,12 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser, type AuthUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CreateExpenseDto, ReverseExpenseDto } from './dto/expenses.dto';
+import {
+  CreateExpenseDto,
+  ReportExpenseDto,
+  ReverseExpenseDto,
+  UpdateExpenseDto,
+} from './dto/expenses.dto';
 import { ExpensesService } from './expenses.service';
 
 @Controller('expenses')
@@ -28,6 +34,24 @@ export class ExpensesController {
   @Get('group/:groupId')
   listByGroup(@CurrentUser() user: AuthUser, @Param('groupId') groupId: string) {
     return this.expensesService.listGroupExpenses(groupId, user.userId);
+  }
+
+  @Patch(':expenseId')
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param('expenseId') expenseId: string,
+    @Body() dto: UpdateExpenseDto,
+  ) {
+    return this.expensesService.updateExpense(expenseId, user.userId, dto);
+  }
+
+  @Post(':expenseId/report')
+  report(
+    @CurrentUser() user: AuthUser,
+    @Param('expenseId') expenseId: string,
+    @Body() dto: ReportExpenseDto,
+  ) {
+    return this.expensesService.reportExpense(expenseId, user.userId, dto);
   }
 
   @Post(':expenseId/reverse')

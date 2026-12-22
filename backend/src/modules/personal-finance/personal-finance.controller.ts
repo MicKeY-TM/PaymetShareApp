@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser, type AuthUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
@@ -48,6 +48,15 @@ export class PersonalFinanceController {
   @Post('transactions/:id/void')
   voidTransaction(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.voidTransaction(user.userId, id);
+  }
+
+  @Patch('transactions/:id')
+  updateTransaction(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: CreatePersonalTransactionDto,
+  ) {
+    return this.service.updateTransaction(user.userId, id, dto);
   }
 
   @Post('budgets')

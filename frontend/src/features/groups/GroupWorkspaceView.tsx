@@ -1,7 +1,9 @@
 import {
   Archive,
   ArrowLeft,
+  Flag,
   MessageSquare,
+  Pencil,
   Plus,
   Send,
   Share2,
@@ -67,6 +69,7 @@ interface LedgerBalanceResponse {
 
 interface ExpenseItem {
   id: string;
+  createdById: string;
   title: string;
   description: string | null;
   amountMinor: string;
@@ -77,6 +80,13 @@ interface ExpenseItem {
   status: string;
   expenseDate: string;
   payers: Array<{ userId: string; paidAmountMinor: string; user: { fullName: string } }>;
+  splits: Array<{
+    userId: string;
+    owedAmountMinor: string;
+    shareWeight: number | null;
+    percentageBps: number | null;
+    isParticipant: boolean;
+  }>;
   receipts: Array<{ id: string; originalFilename: string }>;
 }
 
@@ -134,6 +144,9 @@ export function GroupWorkspaceView({
   const [settlements, setSettlements] = useState<SettlementItem[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [showAddExpense, setShowAddExpense] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
+  const [reportingExpenseId, setReportingExpenseId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'code' | null>(null);
   const [editGroupName, setEditGroupName] = useState('');
@@ -180,10 +193,13 @@ export function GroupWorkspaceView({
     socket.on('chat:message', (msg: ChatMessage) => {
       setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
     });
+    socket.on('group:updated', () => {
+      void loadAll();
+    });
     return () => {
       socket.disconnect();
     };
-  }, [groupId]);
+  }, [groupId, loadAll]);
 
   async function handleSendChat(e: FormEvent) {
     e.preventDefault();
@@ -458,25 +474,89 @@ export function GroupWorkspaceView({
                       {ex.receipts.length > 0 ? ` · ${ex.receipts.length} receipt` : ''}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold tabular-nums">
                       {formatMinor(ex.amountMinor, ex.currencyCode, detail.minorUnitDigits)}
                     </span>
                     {ex.status === 'POSTED' ? (
+                      <>
+                        {ex.createdById === currentUserId || isAdminOrOwner ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setEditingExpense(ex);
+                                setShowAddExpense(true);
+                              }}
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                if (window.confirm(`Void / Delete "${ex.title}"?`)) {
+                                  void apiFetch(`/expenses/${ex.id}/reverse`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ reason: 'Voided by member' }),
+                                  }).then(() => loadAll());
+                                }
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" /> Void
+                            </Button>
+                          </>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setReportingExpenseId(ex.id);
+                            setReportReason('');
+                          }}
+                        >
+                          <Flag className="h-3.5 w-3.5" /> Report
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                  {reportingExpenseId === ex.id ? (
+                    <div className="mt-2 flex w-full flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={reportReason}
+                        onChange={(e) => setReportReason(e.target.value)}
+                        placeholder="Describe what is wrong (e.g. wrong amount)"
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => {
+                          if (reportReason.trim().length < 3) return;
+                          void apiFetch(`/expenses/${ex.id}/report`, {
+                            method: 'POST',
+                            body: JSON.stringify({ reason: reportReason.trim() }),
+                          }).then(() => {
+                            setReportingExpenseId(null);
+                            setReportReason('');
+                            setMessage('Issue reported to expense creator and group admins.');
+                            return loadAll();
+                          });
+                        }}
+                      >
+                        Send Report
+                      </Button>
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() =>
-                          void apiFetch(`/expenses/${ex.id}/reverse`, {
-                            method: 'POST',
-                            body: JSON.stringify({ reason: 'Reversed by member' }),
-                          }).then(() => loadAll())
-                        }
+                        onClick={() => setReportingExpenseId(null)}
                       >
-                        Reverse
+                        Cancel
                       </Button>
-                    ) : null}
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -876,9 +956,14 @@ export function GroupWorkspaceView({
           minorUnitDigits={detail.minorUnitDigits}
           currentUserId={currentUserId}
           members={detail.members.map((m) => ({ userId: m.userId, fullName: m.user.fullName }))}
-          onClose={() => setShowAddExpense(false)}
+          initialExpense={editingExpense}
+          onClose={() => {
+            setShowAddExpense(false);
+            setEditingExpense(null);
+          }}
           onSaved={() => {
             setShowAddExpense(false);
+            setEditingExpense(null);
             void loadAll();
           }}
         />

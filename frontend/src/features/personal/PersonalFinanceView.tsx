@@ -29,6 +29,7 @@ export function PersonalFinanceView({ currency: defaultCurrency }: { currency: s
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [type, setType] = useState<'INCOME' | 'EXPENSE' | 'SAVINGS_TRANSFER'>('EXPENSE');
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const currencyMeta = SUPPORTED_CURRENCIES.find((c) => c.code === selectedCurrency);
@@ -55,16 +56,30 @@ export function PersonalFinanceView({ currency: defaultCurrency }: { currency: s
     setError(null);
     try {
       const amountMinor = parseMajorToMinor(amount, minorDigits).toString();
-      await apiFetch('/personal-finance/transactions', {
-        method: 'POST',
-        body: JSON.stringify({
-          type,
-          title,
-          amountMinor,
-          currencyCode: selectedCurrency,
-          occurredAt: new Date().toISOString(),
-        }),
-      });
+      if (editingTxId) {
+        await apiFetch(`/personal-finance/transactions/${editingTxId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            type,
+            title,
+            amountMinor,
+            currencyCode: selectedCurrency,
+            occurredAt: new Date().toISOString(),
+          }),
+        });
+        setEditingTxId(null);
+      } else {
+        await apiFetch('/personal-finance/transactions', {
+          method: 'POST',
+          body: JSON.stringify({
+            type,
+            title,
+            amountMinor,
+            currencyCode: selectedCurrency,
+            occurredAt: new Date().toISOString(),
+          }),
+        });
+      }
       setTitle('');
       setAmount('');
       await load();
@@ -149,7 +164,20 @@ export function PersonalFinanceView({ currency: defaultCurrency }: { currency: s
             onChange={(e) => setAmount(e.target.value)}
             className="rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
           />
-          <Button type="submit">Save Entry</Button>
+          <Button type="submit">{editingTxId ? 'Update Entry' : 'Save Entry'}</Button>
+          {editingTxId ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setEditingTxId(null);
+                setTitle('');
+                setAmount('');
+              }}
+            >
+              Cancel Edit
+            </Button>
+          ) : null}
         </form>
       </Card>
 
@@ -178,6 +206,24 @@ export function PersonalFinanceView({ currency: defaultCurrency }: { currency: s
                     {tx.type === 'INCOME' ? '+' : '-'}
                     {formatMinor(tx.amountMinor, tx.currencyCode)}
                   </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setEditingTxId(tx.id);
+                      setType(tx.type);
+                      setTitle(tx.title);
+                      const div = 10n ** BigInt(minorDigits);
+                      const v = BigInt(tx.amountMinor);
+                      setAmount(
+                        minorDigits === 0
+                          ? v.toString()
+                          : `${(v / div).toString()}.${(v % div).toString().padStart(minorDigits, '0')}`,
+                      );
+                    }}
+                  >
+                    Edit
+                  </Button>
                   <Button
                     size="sm"
                     variant="ghost"
