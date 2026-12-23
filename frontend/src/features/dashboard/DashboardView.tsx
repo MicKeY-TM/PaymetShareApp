@@ -83,15 +83,12 @@ export function DashboardView({ user, onOpenGroup, onOpenSettlements }: Dashboar
     const tokens = getStoredTokens();
     if (!tokens?.accessToken) return;
     const socket = io('/ws', { auth: { token: tokens.accessToken } });
-    for (const g of groups) {
-      socket.emit('group:subscribe', { groupId: g.id });
-    }
     socket.on('group:updated', () => void load());
     socket.on('notification', () => void load());
     return () => {
       socket.disconnect();
     };
-  }, [groups, load]);
+  }, [load]);
 
   async function handleCreateGroup(e: FormEvent) {
     e.preventDefault();

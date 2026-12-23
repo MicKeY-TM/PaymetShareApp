@@ -163,25 +163,21 @@ export function GroupWorkspaceView({
 
   const loadAll = useCallback(async () => {
     try {
-      const [d, l, ex, st, ch, tl] = await Promise.all([
+      const [d, l, ex, st] = await Promise.all([
         apiFetch<GroupDetail>(`/groups/${groupId}`),
         apiFetch<LedgerBalanceResponse>(`/ledger/group/${groupId}/balances`),
         apiFetch<ExpenseItem[]>(`/expenses/group/${groupId}`),
         apiFetch<SettlementItem[]>(`/settlements/group/${groupId}`),
-        apiFetch<ChatMessage[]>(`/groups/${groupId}/chat`),
-        apiFetch<TimelineItem[]>(`/groups/${groupId}/timeline?filter=${timelineFilter}`),
       ]);
       setDetail(d);
       setEditGroupName(d.name);
       setLedger(l);
       setExpenses(ex);
       setSettlements(st);
-      setChatMessages(ch);
-      setTimeline(tl);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load group');
     }
-  }, [groupId, timelineFilter]);
+  }, [groupId]);
 
   useEffect(() => {
     void loadAll();
@@ -189,9 +185,14 @@ export function GroupWorkspaceView({
 
   useEffect(() => {
     if (section === 'chat') {
+      void apiFetch<ChatMessage[]>(`/groups/${groupId}/chat`).then(setChatMessages).catch(() => {});
       void apiFetch(`/groups/${groupId}/chat/read`, { method: 'POST' }).catch(() => {});
+    } else if (section === 'activity') {
+      void apiFetch<TimelineItem[]>(`/groups/${groupId}/timeline?filter=${timelineFilter}`)
+        .then(setTimeline)
+        .catch(() => {});
     }
-  }, [section, groupId]);
+  }, [section, groupId, timelineFilter]);
 
   useEffect(() => {
     const tokens = getStoredTokens();
@@ -242,20 +243,53 @@ export function GroupWorkspaceView({
   }
 
   async function handleCreateSettlement(fromUserId: string, toUserId: string, amountMinor: string) {
-    await apiFetch('/settlements', {
-      method: 'POST',
-      body: JSON.stringify({
-        groupId,
-        debtorId: fromUserId,
-        creditorId: toUserId,
-        amountMinor,
-        idempotencyKey: generateUuid(),
-        note: 'Group settlement',
-      }),
-    });
-    setMessage('Settlement request created.');
-    await loadAll();
-    setSection('settlements');
+    setError(null);
+    try {
+      await apiFetch('/settlements', {
+        method: 'POST',
+        body: JSON.stringify({
+          groupId,
+          debtorId: fromUserId,
+          creditorId: toUserId,
+          amountMinor,
+          idempotencyKey: generateUuid(),
+          note: 'Group settlement',
+        }),
+      });
+      setMessage('Settlement request sent.');
+      await loadAll();
+      setSection('settlements');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create settlement request');
+    }
+  }
+
+  async function handleDirectMarkPaid(fromUserId: string, toUserId: string, amountMinor: string) {
+    setError(null);
+    try {
+      const created = await apiFetch<SettlementItem>('/settlements', {
+        method: 'POST',
+        body: JSON.stringify({
+          groupId,
+          debtorId: fromUserId,
+          creditorId: toUserId,
+          amountMinor,
+          idempotencyKey: generateUuid(),
+          note: 'Direct payment',
+        }),
+      });
+      await apiFetch(`/settlements/${created.id}/mark-paid`, {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentMethod: settlementMethod,
+          version: created.version,
+        }),
+      });
+      setMessage('Marked as paid! Waiting for receiver approval.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not mark as paid');
+    }
   }
 
   async function handleApprove(s: SettlementItem) {
@@ -825,41 +859,51 @@ export function GroupWorkspaceView({
               <p className="text-sm text-slate-500">Everyone is settled up!</p>
             ) : (
               <div className="space-y-2">
-                {ledger.suggestedSettlements.map((s, i) => (
-                  <div
-                    key={i}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-800"
-                  >
-                    <span>
-                      <strong>{s.fromName}</strong> → <strong>{s.toName}</strong>{' '}
-                      <strong className="tabular-nums text-brand-600">
-                        {formatMinor(s.amountMinor, detail.currencyCode, detail.minorUnitDigits)}
-                      </strong>
-                    </span>
-                    {s.fromUserId === currentUserId ? (
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          void handleCreateSettlement(s.fromUserId, s.toUserId, s.amountMinor)
-                        }
-                      >
-                        Initiate Payment
-                      </Button>
-                    ) : s.toUserId === currentUserId ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          void handleCreateSettlement(s.fromUserId, s.toUserId, s.amountMinor)
-                        }
-                      >
-                        Request Payment
-                      </Button>
-                    ) : (
-                      <Badge tone="neutral">Between members</Badge>
-                    )}
-                  </div>
-                ))}
+                {ledger.suggestedSettlements.map((s, i) => {
+                  const hasActive = settlements.some(
+                    (st) =>
+                      st.debtorId === s.fromUserId &&
+                      st.creditorId === s.toUserId &&
+                      ['UNPAID', 'PAYMENT_REQUESTED', 'PENDING_APPROVAL'].includes(st.status),
+                  );
+                  return (
+                    <div
+                      key={i}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-800"
+                    >
+                      <span>
+                        <strong>{s.fromName}</strong> → <strong>{s.toName}</strong>{' '}
+                        <strong className="tabular-nums text-brand-600">
+                          {formatMinor(s.amountMinor, detail.currencyCode, detail.minorUnitDigits)}
+                        </strong>
+                      </span>
+                      {hasActive ? (
+                        <Badge tone="pending">Request Active</Badge>
+                      ) : s.fromUserId === currentUserId ? (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            void handleDirectMarkPaid(s.fromUserId, s.toUserId, s.amountMinor)
+                          }
+                        >
+                          Mark as Paid
+                        </Button>
+                      ) : s.toUserId === currentUserId ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            void handleCreateSettlement(s.fromUserId, s.toUserId, s.amountMinor)
+                          }
+                        >
+                          Request Payment
+                        </Button>
+                      ) : (
+                        <Badge tone="neutral">Between members</Badge>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </Card>

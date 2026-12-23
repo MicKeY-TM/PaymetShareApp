@@ -43,6 +43,20 @@ export class SettlementsService {
       return this.serialize(existing);
     }
 
+    const activeBetweenPair = await this.prisma.settlement.findFirst({
+      where: {
+        groupId: dto.groupId,
+        debtorId: dto.debtorId,
+        creditorId: dto.creditorId,
+        status: { in: ['UNPAID', 'PAYMENT_REQUESTED', 'PENDING_APPROVAL'] },
+      },
+    });
+    if (activeBetweenPair) {
+      throw new ConflictException(
+        'A settlement request is already active between these members',
+      );
+    }
+
     const amountMinor = BigInt(dto.amountMinor);
     if (amountMinor <= 0n) {
       throw new BadRequestException('Settlement amount must be positive');

@@ -603,6 +603,15 @@ export class GroupsService {
         : Promise.resolve([]),
     ]);
 
+    const formatLegacySummary = (text: string) =>
+      text.replace(/(\d+)\s+(INR|BDT|USD|EUR|GBP|AED|SAR|SGD|CAD|AUD)\b/g, (_m, num: string, cur: string) => {
+        if (num.includes('.')) return `${num} ${cur}`;
+        const n = BigInt(num);
+        const whole = n / 100n;
+        const frac = (n % 100n).toString().padStart(2, '0');
+        return `${whole.toString()}.${frac} ${cur}`;
+      });
+
     const timeline = [
       ...activities.map((a) => ({
         id: a.id,
@@ -612,7 +621,7 @@ export class GroupsService {
         entityId: a.entityId,
         actorId: a.actorId,
         actorName: a.actor.fullName,
-        summary: a.summary,
+        summary: formatLegacySummary(a.summary),
         createdAt: a.createdAt,
       })),
       ...messages.map((m) => ({

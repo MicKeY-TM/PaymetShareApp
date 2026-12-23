@@ -51,7 +51,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   return (
-    <div className="min-h-screen overflow-x-hidden bg-slate-50 pb-20 text-slate-900 dark:bg-slate-950 dark:text-slate-100 md:pb-0 md:pl-64">
+    <div className="min-h-screen overflow-x-clip bg-slate-50 pb-20 text-slate-900 dark:bg-slate-950 dark:text-slate-100 md:pb-0 md:pl-64">
       {/* Desktop Sidebar */}
       <aside className="hidden md:fixed md:inset-y-0 md:left-0 md:flex md:w-64 md:flex-col md:border-r md:border-slate-200 md:bg-white dark:md:border-slate-800 dark:md:bg-slate-900">
         <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-5 dark:border-slate-800">
@@ -124,8 +124,8 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* Top Header */}
-      <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:h-16 sm:px-6">
+      {/* Fixed Top Header (stays pinned while scrolling on mobile & desktop) */}
+      <header className="fixed inset-x-0 top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:h-16 sm:px-6 md:left-64">
         <div className="flex items-center gap-2 md:hidden">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white">
             P
@@ -174,7 +174,7 @@ export function AppShell({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl p-3 sm:p-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-3 pb-4 pt-[68px] sm:px-6 sm:pb-6 sm:pt-20">{children}</main>
 
       {/* Mobile Bottom Navigation */}
       <nav
