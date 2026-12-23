@@ -526,6 +526,21 @@ export class GroupsService {
     });
 
     this.realtime?.emitToGroup(groupId, 'chat:message', msg);
+
+    // Notify other active group members for mobile/browser notifications
+    const otherMembers = await this.prisma.groupMember.findMany({
+      where: { groupId, status: 'ACTIVE', userId: { not: userId } },
+      select: { userId: true },
+    });
+    for (const m of otherMembers) {
+      this.realtime?.emitToUser(m.userId, 'notification', {
+        type: 'CHAT_MESSAGE',
+        groupId,
+        senderName: msg.sender.fullName,
+        preview: trimmed.slice(0, 80),
+      });
+    }
+
     return msg;
   }
 

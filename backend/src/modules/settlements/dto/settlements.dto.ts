@@ -81,3 +81,10 @@ export class CancelSettlementDto {
   @MaxLength(500)
   reason?: string;
 }
+
+export class ReportSettlementDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason!: string;
+}

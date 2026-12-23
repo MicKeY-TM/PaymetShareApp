@@ -60,3 +60,17 @@ export function allocateByBasisPoints(totalMinor: bigint, basisPoints: number[])
     basisPoints.map((bp) => BigInt(bp)),
   );
 }
+
+export function formatMinorAmount(
+  amountMinor: bigint,
+  currencyCode = 'INR',
+  digits = 2,
+): string {
+  const sign = amountMinor < 0n ? '-' : '';
+  const abs = amountMinor < 0n ? -amountMinor : amountMinor;
+  if (digits === 0) return `${sign}${abs.toString()} ${currencyCode}`;
+  const div = 10n ** BigInt(digits);
+  const whole = abs / div;
+  const frac = (abs % div).toString().padStart(digits, '0');
+  return `${sign}${whole.toString()}.${frac} ${currencyCode}`;
+}

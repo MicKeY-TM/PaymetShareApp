@@ -1,10 +1,11 @@
 import { ArrowRight, Plus, Share2, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { io } from 'socket.io-client';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Skeleton } from '../../components/ui/Skeleton';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, getStoredTokens } from '../../lib/api';
 import { SUPPORTED_CURRENCIES } from '../../lib/currencies';
 import { formatMinor } from '../../lib/money';
 import type { UserProfile } from '../auth/AuthView';
@@ -77,6 +78,20 @@ export function DashboardView({ user, onOpenGroup, onOpenSettlements }: Dashboar
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const tokens = getStoredTokens();
+    if (!tokens?.accessToken) return;
+    const socket = io('/ws', { auth: { token: tokens.accessToken } });
+    for (const g of groups) {
+      socket.emit('group:subscribe', { groupId: g.id });
+    }
+    socket.on('group:updated', () => void load());
+    socket.on('notification', () => void load());
+    return () => {
+      socket.disconnect();
+    };
+  }, [groups, load]);
 
   async function handleCreateGroup(e: FormEvent) {
     e.preventDefault();

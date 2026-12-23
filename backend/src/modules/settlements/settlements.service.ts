@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { SettlementStatus } from '@prisma/client';
+import { formatMinorAmount } from '../../common/money';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GroupsService } from '../groups/groups.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -15,6 +16,7 @@ import type {
   CreateSettlementDto,
   MarkPaidDto,
   RejectSettlementDto,
+  ReportSettlementDto,
 } from './dto/settlements.dto';
 
 @Injectable()
@@ -99,8 +101,17 @@ export class SettlementsService {
           action: 'PAYMENT_REQUESTED',
           entityType: 'SETTLEMENT',
           entityId: settlement.id,
-          summary: `Initiated settlement of ${amountMinor.toString()} ${group.currencyCode}`,
+          summary: `Initiated settlement of ${formatMinorAmount(amountMinor, group.currencyCode, group.minorUnitDigits)}`,
         },
+      });
+
+      this.realtime?.emitToGroup(dto.groupId, 'group:updated', {
+        eventType: 'SETTLEMENT_CREATED',
+        settlementId: settlement.id,
+      });
+      this.realtime?.emitToUser(recipientId, 'notification', {
+        type: 'SETTLEMENT_REQUESTED',
+        settlementId: settlement.id,
       });
 
       return this.serialize(settlement);
@@ -177,13 +188,17 @@ export class SettlementsService {
           action: 'PAYMENT_MARKED_PAID',
           entityType: 'SETTLEMENT',
           entityId: settlementId,
-          summary: `Marked ${nextAmount.toString()} ${settlement.currencyCode} as paid (${dto.paymentMethod.trim()}) — pending receiver approval`,
+          summary: `Marked ${formatMinorAmount(nextAmount, settlement.currencyCode, settlement.minorUnitDigits)} as paid (${dto.paymentMethod.trim()}) — pending receiver approval`,
         },
       });
 
       const latest = await tx.settlement.findUniqueOrThrow({ where: { id: settlementId } });
       this.realtime?.emitToGroup(settlement.groupId, 'group:updated', {
-        eventType: 'SETTLEMENT_APPROVED',
+        eventType: 'SETTLEMENT_MARKED_PAID',
+        settlementId,
+      });
+      this.realtime?.emitToUser(settlement.creditorId, 'notification', {
+        type: 'SETTLEMENT_MARKED_PAID',
         settlementId,
       });
       return this.serialize(latest);
@@ -271,7 +286,7 @@ export class SettlementsService {
           action: 'PAYMENT_APPROVED',
           entityType: 'SETTLEMENT',
           entityId: settlementId,
-          summary: `Approved settlement of ${settlement.amountMinor.toString()} ${settlement.currencyCode}`,
+          summary: `Approved settlement of ${formatMinorAmount(settlement.amountMinor, settlement.currencyCode, settlement.minorUnitDigits)}`,
         },
       });
 
@@ -293,6 +308,10 @@ export class SettlementsService {
       const latest = await tx.settlement.findUniqueOrThrow({ where: { id: settlementId } });
       this.realtime?.emitToGroup(settlement.groupId, 'group:updated', {
         eventType: 'SETTLEMENT_APPROVED',
+        settlementId,
+      });
+      this.realtime?.emitToUser(settlement.debtorId, 'notification', {
+        type: 'SETTLEMENT_APPROVED',
         settlementId,
       });
       return this.serialize(latest);
@@ -362,6 +381,10 @@ export class SettlementsService {
         eventType: 'SETTLEMENT_APPROVED',
         settlementId,
       });
+      this.realtime?.emitToUser(settlement.debtorId, 'notification', {
+        type: 'SETTLEMENT_APPROVED',
+        settlementId,
+      });
       return this.serialize(latest);
     });
   }
@@ -412,8 +435,64 @@ export class SettlementsService {
         eventType: 'SETTLEMENT_APPROVED',
         settlementId,
       });
+      this.realtime?.emitToUser(settlement.debtorId, 'notification', {
+        type: 'SETTLEMENT_APPROVED',
+        settlementId,
+      });
       return this.serialize(latest);
     });
+  }
+
+  async report(settlementId: string, actorId: string, dto: ReportSettlementDto) {
+    const settlement = await this.prisma.settlement.findUnique({ where: { id: settlementId } });
+    if (!settlement) throw new NotFoundException('Settlement not found');
+    await this.groupsService.assertActiveMember(settlement.groupId, actorId);
+
+    const admins = await this.prisma.groupMember.findMany({
+      where: { groupId: settlement.groupId, status: 'ACTIVE', role: { in: ['OWNER', 'ADMIN'] } },
+      select: { userId: true },
+    });
+    const recipientIds = Array.from(
+      new Set([settlement.debtorId, settlement.creditorId, ...admins.map((a) => a.userId)]),
+    ).filter((id) => id !== actorId);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.groupActivity.create({
+        data: {
+          groupId: settlement.groupId,
+          actorId,
+          action: 'SETTLEMENT_REPORTED',
+          entityType: 'SETTLEMENT',
+          entityId: settlementId,
+          summary: `Reported settlement (${formatMinorAmount(settlement.amountMinor, settlement.currencyCode, settlement.minorUnitDigits)}): ${dto.reason.trim()}`,
+        },
+      });
+      if (recipientIds.length > 0) {
+        await tx.notification.createMany({
+          data: recipientIds.map((uid) => ({
+            userId: uid,
+            groupId: settlement.groupId,
+            type: 'SETTLEMENT_REJECTED',
+            titleKey: 'notification.settlement_reported.title',
+            bodyKey: 'notification.settlement_reported.body',
+            paramsJson: { settlementId, reason: dto.reason.trim() },
+          })),
+        });
+      }
+    });
+
+    this.realtime?.emitToGroup(settlement.groupId, 'group:updated', {
+      eventType: 'SETTLEMENT_REPORTED',
+      settlementId,
+    });
+    for (const uid of recipientIds) {
+      this.realtime?.emitToUser(uid, 'notification', {
+        type: 'SETTLEMENT_REPORTED',
+        settlementId,
+      });
+    }
+
+    return { reported: true, settlementId };
   }
 
   async listForGroup(groupId: string, userId: string) {

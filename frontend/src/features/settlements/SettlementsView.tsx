@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
 import { Badge, type BadgeTone } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, getStoredTokens } from '../../lib/api';
 import { formatMinor } from '../../lib/money';
 
 interface SettlementItem {
@@ -53,6 +54,20 @@ export function SettlementsView({ currentUserId }: { currentUserId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const tokens = getStoredTokens();
+    if (!tokens?.accessToken) return;
+    const socket = io('/ws', { auth: { token: tokens.accessToken } });
+    if (selectedGroupId) {
+      socket.emit('group:subscribe', { groupId: selectedGroupId });
+    }
+    socket.on('group:updated', () => void load());
+    socket.on('notification', () => void load());
+    return () => {
+      socket.disconnect();
+    };
+  }, [selectedGroupId, load]);
 
   async function markPaid(s: SettlementItem) {
     setError(null);

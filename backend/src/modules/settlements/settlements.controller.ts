@@ -7,6 +7,7 @@ import {
   CreateSettlementDto,
   MarkPaidDto,
   RejectSettlementDto,
+  ReportSettlementDto,
 } from './dto/settlements.dto';
 import { SettlementsService } from './settlements.service';
 
@@ -64,5 +65,14 @@ export class SettlementsController {
     @Body() dto: CancelSettlementDto,
   ) {
     return this.settlementsService.cancel(id, user.userId, dto);
+  }
+
+  @Post(':id/report')
+  report(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: ReportSettlementDto,
+  ) {
+    return this.settlementsService.report(id, user.userId, dto);
   }
 }

@@ -156,8 +156,24 @@ export function App() {
     void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
 
     const socket = io('/ws', { auth: { token: tokens.accessToken } });
-    socket.on('notification', () => {
+    socket.on('notification', (payload?: { type?: string; senderName?: string; preview?: string }) => {
       void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        const title =
+          payload?.type === 'CHAT_MESSAGE'
+            ? `${payload.senderName ?? 'Group Chat'}`
+            : 'PymetSharing Update';
+        const body =
+          payload?.preview ??
+          (payload?.type ? payload.type.replace(/_/g, ' ') : 'New group or settlement activity');
+        if ('serviceWorker' in navigator) {
+          void navigator.serviceWorker.ready
+            .then((reg) => reg.showNotification(title, { body, icon: '/icon-192.png' }))
+            .catch(() => new Notification(title, { body, icon: '/icon-192.png' }));
+        } else {
+          new Notification(title, { body, icon: '/icon-192.png' });
+        }
+      }
     });
     return () => {
       socket.disconnect();
@@ -171,6 +187,14 @@ export function App() {
   }
 
   function handleSelectTab(tab: NavTab) {
+    if (tab === 'notifications' && route.tab === 'notifications') {
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        navigate('/');
+      }
+      return;
+    }
     if (tab === 'home') navigate('/');
     else navigate(`/${tab}`);
   }
@@ -295,19 +319,29 @@ export function App() {
 
         {route.tab === 'notifications' ? (
           <Card>
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold">{t(language, 'notifications')}</h3>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  void apiFetch('/notifications/read-all', { method: 'POST' }).then(() =>
-                    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true }))),
-                  )
-                }
-              >
-                Mark All Read
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {typeof Notification !== 'undefined' && Notification.permission !== 'granted' ? (
+                  <Button
+                    size="sm"
+                    onClick={() => void Notification.requestPermission()}
+                  >
+                    Enable Mobile Alerts
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    void apiFetch('/notifications/read-all', { method: 'POST' }).then(() =>
+                      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true }))),
+                    )
+                  }
+                >
+                  Mark All Read
+                </Button>
+              </div>
             </div>
             {notifications.length === 0 ? (
               <p className="text-sm text-slate-500">No notifications yet.</p>

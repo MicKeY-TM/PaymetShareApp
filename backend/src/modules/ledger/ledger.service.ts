@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { formatMinorAmount } from '../../common/money';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GroupsService } from '../groups/groups.service';
 
@@ -142,9 +143,9 @@ export class LedgerService {
       const receivableMinor = s.net > 0n ? s.net : 0n;
       const statusText =
         s.net > 0n
-          ? `Receives ${receivableMinor.toString()} ${group.currencyCode}`
+          ? `Receives ${formatMinorAmount(receivableMinor, group.currencyCode, group.minorUnitDigits)}`
           : s.net < 0n
-            ? `Owes ${owedMinor.toString()} ${group.currencyCode}`
+            ? `Owes ${formatMinorAmount(owedMinor, group.currencyCode, group.minorUnitDigits)}`
             : 'Settled up';
       return {
         userId: uid,
@@ -156,7 +157,7 @@ export class LedgerService {
         netBalanceMinor: s.net,
         owedMinor,
         receivableMinor,
-        explanation: `Paid ${s.paid.toString()}, consumed ${s.consumed.toString()}, settled out ${s.settledOut.toString()}, received ${s.settledIn.toString()} => ${statusText}`,
+        explanation: `Paid ${formatMinorAmount(s.paid, group.currencyCode, group.minorUnitDigits)}, consumed ${formatMinorAmount(s.consumed, group.currencyCode, group.minorUnitDigits)} => ${statusText}`,
       };
     });
 

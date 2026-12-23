@@ -13,6 +13,7 @@ import {
   allocateByBasisPoints,
   allocateByWeights,
   allocateEqual,
+  formatMinorAmount,
 } from '../../common/money';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GroupsService } from '../groups/groups.service';
@@ -320,7 +321,7 @@ export class ExpensesService {
           action: 'EXPENSE_CREATED',
           entityType: 'EXPENSE',
           entityId: expense.id,
-          summary: `Added expense "${expense.title}" (${amountMinor.toString()} ${currencyCode})`,
+          summary: `Added expense "${expense.title}" (${formatMinorAmount(amountMinor, currencyCode, group.minorUnitDigits)})`,
         },
       });
 
@@ -541,7 +542,7 @@ export class ExpensesService {
           action: 'EXPENSE_UPDATED',
           entityType: 'EXPENSE',
           entityId: expense.id,
-          summary: `Edited expense "${expense.title}" (${amountMinor.toString()} ${existing.currencyCode})`,
+          summary: `Edited expense "${expense.title}" (${formatMinorAmount(amountMinor, existing.currencyCode, existing.minorUnitDigits)})`,
           changesJson: {
             previousTitle: existing.title,
             previousAmountMinor: existing.amountMinor.toString(),

@@ -149,6 +149,9 @@ export function GroupWorkspaceView({
   const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
   const [reportingExpenseId, setReportingExpenseId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
+  const [reportingSettlementId, setReportingSettlementId] = useState<string | null>(null);
+  const [settlementReportReason, setSettlementReportReason] = useState('');
+  const [settlementMethod, setSettlementMethod] = useState('UPI / Bank Transfer');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showReversedHistory, setShowReversedHistory] = useState(false);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
@@ -254,14 +257,6 @@ export function GroupWorkspaceView({
     setSection('settlements');
   }
 
-  async function handleMarkPaid(s: SettlementItem) {
-    await apiFetch(`/settlements/${s.id}/mark-paid`, {
-      method: 'POST',
-      body: JSON.stringify({ paymentMethod: 'UPI / Bank Transfer', version: s.version }),
-    });
-    await loadAll();
-  }
-
   async function handleApprove(s: SettlementItem) {
     await apiFetch(`/settlements/${s.id}/approve`, {
       method: 'POST',
@@ -354,14 +349,14 @@ export function GroupWorkspaceView({
           ) : null}
         </div>
 
-        {/* Horizontally scrollable tabs on mobile */}
-        <div className="mt-4 flex gap-1.5 overflow-x-auto pb-1">
+        {/* Non-scrolling adaptive section tabs */}
+        <div className="mt-4 grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setSection(t.id)}
-              className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`truncate rounded-xl px-2 py-2 text-center text-[11px] font-semibold transition-colors sm:px-3.5 sm:text-xs ${
                 section === t.id
                   ? 'bg-brand-600 text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
@@ -843,15 +838,28 @@ export function GroupWorkspaceView({
                         {formatMinor(s.amountMinor, detail.currencyCode, detail.minorUnitDigits)}
                       </strong>
                     </span>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        void handleCreateSettlement(s.fromUserId, s.toUserId, s.amountMinor)
-                      }
-                    >
-                      Request Settlement
-                    </Button>
+                    {s.fromUserId === currentUserId ? (
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          void handleCreateSettlement(s.fromUserId, s.toUserId, s.amountMinor)
+                        }
+                      >
+                        Initiate Payment
+                      </Button>
+                    ) : s.toUserId === currentUserId ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          void handleCreateSettlement(s.fromUserId, s.toUserId, s.amountMinor)
+                        }
+                      >
+                        Request Payment
+                      </Button>
+                    ) : (
+                      <Badge tone="neutral">Between members</Badge>
+                    )}
                   </div>
                 ))}
               </div>
@@ -859,55 +867,139 @@ export function GroupWorkspaceView({
           </Card>
 
           <Card>
-            <h3 className="mb-3 text-sm font-bold">Settlement Requests</h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">Settlement Requests</h3>
+              <select
+                value={settlementMethod}
+                onChange={(e) => setSettlementMethod(e.target.value)}
+                aria-label="Payment Method"
+                className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="UPI / Bank Transfer">UPI / Bank Transfer</option>
+                <option value="Cash">Cash</option>
+                <option value="Card">Card</option>
+              </select>
+            </div>
             {settlements.length === 0 ? (
               <p className="text-sm text-slate-500">No settlement requests yet.</p>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {settlements.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
-                  >
-                    <div>
-                      <p className="font-semibold">
-                        {s.debtor?.fullName} → {s.creditor?.fullName}{' '}
-                        <Badge
-                          tone={
-                            s.status === 'APPROVED'
-                              ? 'receivable'
-                              : s.status === 'PENDING_APPROVAL'
-                                ? 'pending'
-                                : s.status === 'REJECTED'
-                                  ? 'owed'
-                                  : 'neutral'
-                          }
+                  <div key={s.id} className="space-y-2 py-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">
+                          {s.debtor?.fullName} → {s.creditor?.fullName}{' '}
+                          <Badge
+                            tone={
+                              s.status === 'APPROVED'
+                                ? 'receivable'
+                                : s.status === 'PENDING_APPROVAL'
+                                  ? 'pending'
+                                  : s.status === 'REJECTED'
+                                    ? 'owed'
+                                    : 'neutral'
+                            }
+                          >
+                            {s.status}
+                          </Badge>
+                        </p>
+                        <p className="text-xs font-bold tabular-nums">
+                          {formatMinor(s.amountMinor, s.currencyCode, detail.minorUnitDigits)}
+                          {s.paymentMethod ? ` · ${s.paymentMethod}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {s.debtorId === currentUserId &&
+                        (s.status === 'UNPAID' || s.status === 'PAYMENT_REQUESTED') ? (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              void apiFetch(`/settlements/${s.id}/mark-paid`, {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  paymentMethod: settlementMethod,
+                                  version: s.version,
+                                }),
+                              }).then(() => loadAll())
+                            }
+                          >
+                            Mark as Paid
+                          </Button>
+                        ) : null}
+                        {s.creditorId === currentUserId && s.status === 'PENDING_APPROVAL' ? (
+                          <>
+                            <Button size="sm" onClick={() => void handleApprove(s)}>
+                              Approve
+                            </Button>
+                            <Button size="sm" variant="danger" onClick={() => void handleReject(s)}>
+                              Reject
+                            </Button>
+                          </>
+                        ) : null}
+                        {(s.debtorId === currentUserId || isAdminOrOwner) &&
+                        ['UNPAID', 'PAYMENT_REQUESTED', 'PENDING_APPROVAL'].includes(s.status) ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              void apiFetch(`/settlements/${s.id}/cancel`, {
+                                method: 'POST',
+                                body: JSON.stringify({ version: s.version }),
+                              }).then(() => loadAll())
+                            }
+                          >
+                            Cancel
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setReportingSettlementId(s.id);
+                            setSettlementReportReason('');
+                          }}
                         >
-                          {s.status}
-                        </Badge>
-                      </p>
-                      <p className="text-xs font-bold tabular-nums">
-                        {formatMinor(s.amountMinor, s.currencyCode, detail.minorUnitDigits)}
-                      </p>
-                    </div>
-                    <div className="flex gap-2">
-                      {s.debtorId === currentUserId &&
-                      (s.status === 'UNPAID' || s.status === 'PAYMENT_REQUESTED') ? (
-                        <Button size="sm" onClick={() => void handleMarkPaid(s)}>
-                          Mark as Paid
+                          <Flag className="h-3.5 w-3.5" /> Report
                         </Button>
-                      ) : null}
-                      {s.creditorId === currentUserId && s.status === 'PENDING_APPROVAL' ? (
-                        <>
-                          <Button size="sm" onClick={() => void handleApprove(s)}>
-                            Approve
-                          </Button>
-                          <Button size="sm" variant="danger" onClick={() => void handleReject(s)}>
-                            Reject
-                          </Button>
-                        </>
-                      ) : null}
+                      </div>
                     </div>
+                    {reportingSettlementId === s.id ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={settlementReportReason}
+                          onChange={(e) => setSettlementReportReason(e.target.value)}
+                          placeholder="Describe issue with this settlement"
+                          className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                        />
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => {
+                            if (settlementReportReason.trim().length < 3) return;
+                            void apiFetch(`/settlements/${s.id}/report`, {
+                              method: 'POST',
+                              body: JSON.stringify({ reason: settlementReportReason.trim() }),
+                            }).then(() => {
+                              setReportingSettlementId(null);
+                              setSettlementReportReason('');
+                              setMessage('Settlement issue reported to group admins.');
+                              return loadAll();
+                            });
+                          }}
+                        >
+                          Send Report
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setReportingSettlementId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>
