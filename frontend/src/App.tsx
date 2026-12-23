@@ -59,8 +59,24 @@ function parseRoute(pathname: string): {
   groupId: string | null;
   adminSection?: AdminSection;
 } {
-  if (pathname === '/moni-mickey-krishna-admin' || pathname === '/admin' || pathname === '/admin/') {
+  if (
+    pathname === '/moni-mickey-krishna-admin' ||
+    pathname === '/moni-mickey-krishna-admin/' ||
+    pathname === '/moni-mickey-krishna-admin/admin' ||
+    pathname === '/moni-mickey-krishna-admin/admin/' ||
+    pathname === '/admin' ||
+    pathname === '/admin/'
+  ) {
     return { tab: 'secret-admin', groupId: null, adminSection: 'dashboard' };
+  }
+  const secretAdminMatch = pathname.match(/^\/moni-mickey-krishna-admin\/admin\/([^/]+)$/);
+  if (secretAdminMatch) {
+    const sec = secretAdminMatch[1] as AdminSection;
+    return {
+      tab: 'secret-admin',
+      groupId: null,
+      adminSection: ADMIN_SECTIONS.has(sec) ? sec : 'dashboard',
+    };
   }
   const adminMatch = pathname.match(/^\/admin\/([^/]+)$/);
   if (adminMatch) {
@@ -263,7 +279,7 @@ export function App() {
           <EnterpriseAdminView
             user={user}
             section={route.adminSection ?? 'dashboard'}
-            onNavigateSection={(sec) => navigate(`/admin/${sec}`)}
+            onNavigateSection={(sec) => navigate(`/moni-mickey-krishna-admin/admin/${sec}`)}
             onUnlocked={() => {
               if (user) {
                 void apiFetch<UserProfile>('/auth/me')

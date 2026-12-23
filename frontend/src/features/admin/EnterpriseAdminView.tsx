@@ -82,10 +82,11 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 interface SystemSummary {
+  appVersion: string;
   nodeEnv: string;
+  localTestAuthEnabled: boolean;
   serverTimeIst: string;
   uptimeSeconds: number;
-  dbStatus: string;
   dbLatencyMs: number;
   smtpConfigured: boolean;
   system: {
@@ -99,9 +100,9 @@ interface SystemSummary {
     freeRamMb: number;
     ramUsedPercent: number;
     nodeHeapUsedMb: number;
-    diskTotalGb?: number | null;
-    diskFreeGb?: number | null;
-    diskUsedPercent?: number | null;
+    diskTotalGb: number | null;
+    diskFreeGb: number | null;
+    diskUsedPercent: number | null;
   };
   traffic: {
     totalRequests: number;
@@ -114,14 +115,16 @@ interface SystemSummary {
     userCount: number;
     activeUserCount: number;
     suspendedUserCount: number;
+    newTodayCount: number;
     groupCount: number;
+    activeGroupCount: number;
     archivedGroupCount: number;
     expenseCount: number;
     settlementCount: number;
     pendingSettlementCount: number;
     approvedSettlementCount: number;
     activeSessions: number;
-    failedLogins24h: number;
+    failedLoginEvents: number;
   };
 }
 
@@ -132,99 +135,97 @@ interface AdminUserRow {
   fullName: string;
   platformRole: string;
   adminRole: string | null;
-  adminMfaEnabled?: boolean;
   status: string;
-  preferredCurrency: string;
-  preferredLanguage: string;
+  emailVerifiedAt: string | null;
+  mobileVerifiedAt: string | null;
   createdAt: string;
   lastLoginAt: string | null;
   _count?: { groupMemberships: number; sessions: number };
+}
+
+interface AdminUserDetails extends AdminUserRow {
+  preferredLanguage: string;
+  defaultCurrency: string;
+  adminMfaEnabled: boolean;
+  sessions: Array<{
+    id: string;
+    deviceName: string | null;
+    ipAddress: string | null;
+    lastActiveAt: string;
+    createdAt: string;
+  }>;
+  groupMemberships: Array<{
+    role: string;
+    group: { id: string; name: string; currencyCode: string };
+  }>;
 }
 
 interface AdminGroupRow {
   id: string;
   name: string;
   type: string;
-  currency: string;
+  currencyCode: string;
   isArchived: boolean;
   createdAt: string;
   updatedAt: string;
   owner: { id: string; fullName: string; email: string | null };
-  _count: { members: number; expenses: number; settlements: number };
+  memberCount: number;
+  expenseCount: number;
+  settlementCount: number;
+  totalVolumeMinor: string;
 }
 
 interface InvitationRow {
   id: string;
-  groupId: string;
-  group: { name: string; currency: string };
-  createdBy: { fullName: string; email: string | null };
-  codePrefix: string;
+  maskedHash: string;
+  group: { id: string; name: string };
+  invitedBy: { id: string; fullName: string };
+  role: string;
+  status: string;
   maxUses: number;
   usedCount: number;
   expiresAt: string;
-  revokedAt: string | null;
   createdAt: string;
 }
 
 interface AnalyticsData {
   range: string;
-  since: string;
-  registrations: number;
-  groupsCreated: number;
-  expensesCreated: number;
-  settlementsCreated: number;
-  currencyBreakdown: Array<{ currency: string; count: number; totalMinor: string }>;
-  categoryBreakdown: Array<{ category: string; count: number }>;
-  dailySeries: Array<{ date: string; users: number; expenses: number }>;
+  registrationsSeries: Array<{ date: string; count: number }>;
+  expensesSeries: Array<{ date: string; count: number }>;
+  settlementBreakdown: { pending: number; approved: number; rejected: number };
+  currencyDistribution: Array<{ currency: string; groups: number }>;
+  categoryDistribution: Array<{ category: string; count: number }>;
 }
 
 interface DatabaseInfo {
-  status: string;
-  latencyMs: number;
-  databaseSizeBytes: string;
+  databaseSize: string;
   activeConnections: number;
-  maxConnections: number;
-  tables: Array<{ tableName: string; rowEstimate: string; totalBytes: string }>;
+  tableSizes: Array<{ table_name: string; total_size: string }>;
   backups: Array<{
     id: string;
-    fileName: string;
-    sizeBytes: string;
-    checksumSha256: string;
+    filename: string;
+    sizeBytes: number;
+    sha256Checksum: string;
     status: string;
     createdAt: string;
   }>;
 }
 
 interface SecurityInfo {
-  failedLogins24h: number;
-  lockouts24h: number;
-  rateLimits24h: number;
+  lockedUsers: Array<{ id: string; email: string | null; fullName: string; lockedUntil: string | null }>;
+  recentAudits: AuditLogRow[];
   recentEvents: Array<{
     id: string;
     eventType: string;
-    severity: string;
     ipAddress: string | null;
     createdAt: string;
-    user?: { email: string | null; fullName: string } | null;
   }>;
 }
 
 interface FinancialMonitoringInfo {
-  totals: {
-    expensesCount: number;
-    expensesVolumeMinor: string;
-    settlementsCount: number;
-    pendingSettlements: number;
-    approvedSettlements: number;
-    rejectedSettlements: number;
-  };
-  topGroups: Array<{
-    id: string;
-    name: string;
-    currency: string;
-    expenseCount: number;
-    totalMinor: string;
-  }>;
+  expenseTotals: Array<{ currencyCode: string; totalMinor: string; count: number }>;
+  settlementStats: Array<{ status: string; currencyCode: string; totalMinor: string; count: number }>;
+  categoryStats: Array<{ category: string; count: number }>;
 }
 
 interface AuditLogRow {
@@ -232,6 +233,7 @@ interface AuditLogRow {
   action: string;
   targetType: string | null;
   targetId: string | null;
+  ipAddress?: string | null;
   createdAt: string;
   actor: { fullName: string; email: string | null };
 }
@@ -248,12 +250,21 @@ interface AnnouncementRow {
 
 interface EmailLogRow {
   id: string;
-  recipient: string;
+  toEmail: string;
   subject: string;
   template: string | null;
   status: string;
   errorMessage: string | null;
   createdAt: string;
+}
+
+interface GlobalSettingsState {
+  APP_NAME: string;
+  DEFAULT_CURRENCY: string;
+  DEFAULT_LANGUAGE: string;
+  MAINTENANCE_MODE: boolean;
+  REGISTRATION_OPEN: boolean;
+  MAX_GROUP_MEMBERS: number;
 }
 
 function formatMoneyMinor(minorStr: string, currency = 'INR'): string {
@@ -266,8 +277,8 @@ function formatMoneyMinor(minorStr: string, currency = 'INR'): string {
   }
 }
 
-function formatBytes(bytesStr: string | number): string {
-  const b = Number(bytesStr || 0);
+function formatBytes(bytesNum: string | number): string {
+  const b = Number(bytesNum || 0);
   if (b < 1024) return `${b} B`;
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
   if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
@@ -332,6 +343,7 @@ export function EnterpriseAdminView({
   const [mfaOpen, setMfaOpen] = useState(false);
   const [mfaSecret, setMfaSecret] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
+  const [selectedUser, setSelectedUser] = useState<AdminUserDetails | null>(null);
 
   // Data states
   const [summary, setSummary] = useState<SystemSummary | null>(null);
@@ -350,20 +362,34 @@ export function EnterpriseAdminView({
   const [secInfo, setSecInfo] = useState<SecurityInfo | null>(null);
   const [finInfo, setFinInfo] = useState<FinancialMonitoringInfo | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
+  const [auditSearch, setAuditSearch] = useState('');
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [annForm, setAnnForm] = useState({ titleEn: '', titleBn: '', bodyEn: '', bodyBn: '' });
-  const [globalSettings, setGlobalSettings] = useState<Record<string, unknown>>({});
+  const [globalSettings, setGlobalSettings] = useState<GlobalSettingsState>({
+    APP_NAME: 'PymetSharing',
+    DEFAULT_CURRENCY: 'INR',
+    DEFAULT_LANGUAGE: 'EN',
+    MAINTENANCE_MODE: false,
+    REGISTRATION_OPEN: true,
+    MAX_GROUP_MEMBERS: 50,
+  });
 
   // SMTP
   const [smtpHost, setSmtpHost] = useState('smtp.gmail.com');
   const [smtpPort, setSmtpPort] = useState('587');
   const [smtpUser, setSmtpUser] = useState('');
   const [smtpPass, setSmtpPass] = useState('');
+  const [smtpPassConfigured, setSmtpPassConfigured] = useState(false);
   const [smtpFrom, setSmtpFrom] = useState('');
   const [testEmail, setTestEmail] = useState(user?.email ?? '');
   const [emailLogs, setEmailLogs] = useState<EmailLogRow[]>([]);
 
   const isAdmin = authStatus.authenticated || user?.platformRole === 'PLATFORM_ADMIN';
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 4000);
+  };
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -383,19 +409,13 @@ export function EnterpriseAdminView({
     void refreshAuthStatus();
   }, [refreshAuthStatus]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 4000);
-  };
-
   const loadSectionData = useCallback(async () => {
     if (!isAdmin) return;
     setLoading(true);
     setErrorMsg(null);
     try {
       if (section === 'dashboard' || section === 'monitoring' || section === 'system') {
-        const sys = await apiFetch<SystemSummary>('/admin/system');
-        setSummary(sys);
+        setSummary(await apiFetch<SystemSummary>('/admin/system'));
       }
       if (section === 'users') {
         const q = new URLSearchParams({
@@ -434,17 +454,24 @@ export function EnterpriseAdminView({
         setAnnouncements(await apiFetch<AnnouncementRow[]>('/admin/announcements'));
       }
       if (section === 'settings') {
-        setGlobalSettings(await apiFetch<Record<string, unknown>>('/admin/settings'));
+        setGlobalSettings(await apiFetch<GlobalSettingsState>('/admin/settings'));
       }
       if (section === 'email-settings') {
         const [smtp, logs] = await Promise.all([
-          apiFetch<{ host: string; port: string; user: string; from: string }>('/admin/smtp'),
+          apiFetch<{
+            SMTP_HOST: string;
+            SMTP_PORT: string;
+            SMTP_USER: string;
+            SMTP_PASS_CONFIGURED: boolean;
+            SMTP_FROM: string;
+          }>('/admin/smtp'),
           apiFetch<EmailLogRow[]>('/admin/email-logs'),
         ]);
-        setSmtpHost(smtp.host || 'smtp.gmail.com');
-        setSmtpPort(smtp.port || '587');
-        setSmtpUser(smtp.user || '');
-        setSmtpFrom(smtp.from || '');
+        setSmtpHost(smtp.SMTP_HOST || 'smtp.gmail.com');
+        setSmtpPort(smtp.SMTP_PORT || '587');
+        setSmtpUser(smtp.SMTP_USER || '');
+        setSmtpPassConfigured(Boolean(smtp.SMTP_PASS_CONFIGURED));
+        setSmtpFrom(smtp.SMTP_FROM || '');
         setEmailLogs(logs);
       }
     } catch (err) {
@@ -546,6 +573,7 @@ export function EnterpriseAdminView({
       setMfaCode('');
       setMfaSecret(null);
       showToast('Super Admin TOTP MFA enabled');
+      await refreshAuthStatus();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Invalid TOTP code');
     }
@@ -562,10 +590,10 @@ export function EnterpriseAdminView({
   if (!isAdmin) {
     const isSetup = !authStatus.configured;
     return (
-      <div className="mx-auto flex min-h-[80vh] max-w-md items-center justify-center py-8">
+      <div className="mx-auto flex min-h-[82vh] max-w-md items-center justify-center px-2 py-8">
         <Card className="w-full p-6 shadow-lg">
           <div className="mb-5 flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-600 text-white shadow-sm">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-600 text-white shadow-sm">
               <Shield className="h-6 w-6" />
             </div>
             <div>
@@ -707,10 +735,18 @@ export function EnterpriseAdminView({
     </div>
   );
 
+  const filteredAudits = auditSearch
+    ? auditLogs.filter(
+        (l) =>
+          l.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
+          l.actor.fullName.toLowerCase().includes(auditSearch.toLowerCase()),
+      )
+    : auditLogs;
+
   return (
-    <div className="min-h-[82vh] rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      {/* Top Admin Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+    <div className="min-h-[85vh] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      {/* Sticky Top Admin Header */}
+      <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:px-4 dark:border-slate-800 dark:bg-slate-900/95">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -729,32 +765,51 @@ export function EnterpriseAdminView({
             {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-brand-600" />
+            <ShieldCheck className="h-5 w-5 shrink-0 text-brand-600" />
             <div>
               <h1 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 PymetSharing Enterprise Admin
               </h1>
               <p className="text-[11px] text-slate-500">
-                {NAV_ITEMS.find((n) => n.id === section)?.label ?? 'Dashboard'}
+                {NAV_ITEMS.find((n) => n.id === section)?.label ?? 'Dashboard'} · Signed in as{' '}
+                <span className="font-semibold">MicKeY</span>
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <Button size="sm" variant="secondary" onClick={() => setReauthOpen(true)}>
             <KeyRound className="mr-1 h-3.5 w-3.5" /> Re-Auth
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void handleStartMfa()}>
-            <Lock className="mr-1 h-3.5 w-3.5" /> MFA Setup
+            <Lock className="mr-1 h-3.5 w-3.5" /> MFA
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => void loadSectionData()}>
+          <Button size="sm" variant="secondary" onClick={() => void loadSectionData()} aria-label="Refresh">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void handleAdminLogout()}>
             <LogOut className="mr-1 h-3.5 w-3.5" /> Lock
           </Button>
         </div>
+      </div>
+
+      {/* Mobile Horizontal Quick-Switch Bar */}
+      <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 px-3 py-2 lg:hidden dark:border-slate-800">
+        {NAV_ITEMS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onNavigateSection(item.id)}
+            className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+              section === item.id
+                ? 'bg-brand-600 text-white'
+                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       {toast ? (
@@ -772,10 +827,7 @@ export function EnterpriseAdminView({
       {/* Mobile Drawer */}
       {mobileDrawerOpen ? (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/50"
-            onClick={() => setMobileDrawerOpen(false)}
-          />
+          <div className="fixed inset-0 bg-slate-900/50" onClick={() => setMobileDrawerOpen(false)} />
           <div className="relative z-10 w-64 bg-white shadow-xl dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <span className="text-sm font-bold">Admin Navigation</span>
@@ -801,35 +853,45 @@ export function EnterpriseAdminView({
         </aside>
 
         {/* Main Workspace */}
-        <main className="min-w-0 flex-1 p-4">
+        <main className="min-w-0 flex-1 p-3 sm:p-5">
+          {loading && !summary && !users.length && !groups.length ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[1, 2, 3, 4].map((n) => (
+                <div key={n} className="h-24 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+              ))}
+            </div>
+          ) : null}
+
+          {/* 1. DASHBOARD */}
           {section === 'dashboard' && summary ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                <Card className="p-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Card className="p-4">
                   <p className="text-[11px] text-slate-500">Registered Users</p>
-                  <p className="mt-1 text-xl font-bold">{summary.counts.userCount}</p>
-                  <p className="text-[11px] text-emerald-600">
-                    {summary.counts.activeUserCount} active · {summary.counts.suspendedUserCount} suspended
+                  <p className="mt-1 text-2xl font-bold">{summary.counts.userCount}</p>
+                  <p className="mt-1 text-[11px] text-emerald-600">
+                    {summary.counts.activeUserCount} active · {summary.counts.newTodayCount} today ·{' '}
+                    {summary.counts.suspendedUserCount} suspended
                   </p>
                 </Card>
-                <Card className="p-3">
+                <Card className="p-4">
                   <p className="text-[11px] text-slate-500">Groups</p>
-                  <p className="mt-1 text-xl font-bold">{summary.counts.groupCount}</p>
-                  <p className="text-[11px] text-slate-500">
-                    {summary.counts.archivedGroupCount} archived
+                  <p className="mt-1 text-2xl font-bold">{summary.counts.groupCount}</p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {summary.counts.activeGroupCount} active · {summary.counts.archivedGroupCount} archived
                   </p>
                 </Card>
-                <Card className="p-3">
+                <Card className="p-4">
                   <p className="text-[11px] text-slate-500">Expenses & Settlements</p>
-                  <p className="mt-1 text-xl font-bold">{summary.counts.expenseCount}</p>
-                  <p className="text-[11px] text-amber-600">
-                    {summary.counts.pendingSettlementCount} pending / {summary.counts.approvedSettlementCount} approved
+                  <p className="mt-1 text-2xl font-bold">{summary.counts.expenseCount}</p>
+                  <p className="mt-1 text-[11px] text-amber-600">
+                    {summary.counts.pendingSettlementCount} pending · {summary.counts.approvedSettlementCount} approved
                   </p>
                 </Card>
-                <Card className="p-3">
+                <Card className="p-4">
                   <p className="text-[11px] text-slate-500">RAM & CPU Load</p>
-                  <p className="mt-1 text-xl font-bold">{summary.system.ramUsedPercent}%</p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="mt-1 text-2xl font-bold">{summary.system.ramUsedPercent}%</p>
+                  <p className="mt-1 text-[11px] text-slate-500">
                     {summary.system.usedRamMb}/{summary.system.totalRamMb} MB · Load {summary.system.loadAverage1m}
                   </p>
                 </Card>
@@ -839,8 +901,8 @@ export function EnterpriseAdminView({
                 <Card className="p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold">PostgreSQL Health</span>
-                    <Badge tone={summary.dbStatus === 'connected' ? 'receivable' : 'owed'}>
-                      {summary.dbStatus}
+                    <Badge tone={summary.dbLatencyMs >= 0 ? 'receivable' : 'owed'}>
+                      {summary.dbLatencyMs >= 0 ? 'connected' : 'error'}
                     </Badge>
                   </div>
                   <p className="mt-2 text-xs text-slate-500">Query latency: {summary.dbLatencyMs} ms</p>
@@ -852,7 +914,7 @@ export function EnterpriseAdminView({
                     <Badge tone="neutral">{summary.traffic.requestsLastMinute}/min</Badge>
                   </div>
                   <p className="mt-2 text-xs text-slate-500">
-                    Total requests: {summary.traffic.totalRequests} · Avg {summary.traffic.avgLatencyMs} ms
+                    Total: {summary.traffic.totalRequests} · Avg {summary.traffic.avgLatencyMs} ms
                   </p>
                   <p className="text-xs text-slate-500">
                     4xx: {summary.traffic.error4xxCount} · 5xx: {summary.traffic.error5xxCount}
@@ -866,7 +928,7 @@ export function EnterpriseAdminView({
                     </Badge>
                   </div>
                   <p className="mt-2 text-xs text-slate-500">
-                    Failed logins (24h): {summary.counts.failedLogins24h}
+                    Security events: {summary.counts.failedLoginEvents}
                   </p>
                   <p className="text-xs text-slate-500">IST: {formatIst(summary.serverTimeIst)}</p>
                 </Card>
@@ -874,10 +936,11 @@ export function EnterpriseAdminView({
             </div>
           ) : null}
 
+          {/* 2. USERS */}
           {section === 'users' ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 min-w-[180px]">
+                <div className="relative min-w-[200px] flex-1">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
                     value={userSearch}
@@ -886,7 +949,7 @@ export function EnterpriseAdminView({
                       setUserPage(1);
                     }}
                     placeholder="Search name, email, mobile..."
-                    className="w-full rounded-xl border border-slate-200 pl-9 pr-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    className="w-full rounded-xl border border-slate-200 py-2 pl-9 pr-3 text-xs dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
                 <select
@@ -938,6 +1001,17 @@ export function EnterpriseAdminView({
                               size="sm"
                               variant="secondary"
                               onClick={() => {
+                                void apiFetch<AdminUserDetails>(`/admin/users/${u.id}`)
+                                  .then(setSelectedUser)
+                                  .catch((err) => showToast(err.message));
+                              }}
+                            >
+                              Inspect
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
                                 const next = u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
                                 void apiFetch(`/admin/users/${u.id}/status`, {
                                   method: 'PATCH',
@@ -954,16 +1028,12 @@ export function EnterpriseAdminView({
                             </Button>
                             <select
                               aria-label="Assign admin role"
-                              defaultValue={u.platformRole === 'PLATFORM_ADMIN' ? u.adminRole ?? 'SUPER_ADMIN' : 'NONE'}
+                              value={u.platformRole === 'PLATFORM_ADMIN' ? u.adminRole ?? 'SUPER_ADMIN' : 'NONE'}
                               onChange={(e) => {
                                 const val = e.target.value;
-                                const payload =
-                                  val === 'NONE'
-                                    ? { platformRole: 'USER', adminRole: null }
-                                    : { platformRole: 'PLATFORM_ADMIN', adminRole: val };
                                 void apiFetch(`/admin/users/${u.id}/role`, {
                                   method: 'PATCH',
-                                  body: JSON.stringify(payload),
+                                  body: JSON.stringify({ adminRole: val === 'NONE' ? null : val }),
                                 })
                                   .then(() => {
                                     showToast(`Updated role for ${u.fullName}`);
@@ -987,6 +1057,7 @@ export function EnterpriseAdminView({
                   </tbody>
                 </table>
               </div>
+
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Total users: {userTotal}</span>
                 <div className="flex gap-2">
@@ -1011,6 +1082,7 @@ export function EnterpriseAdminView({
             </div>
           ) : null}
 
+          {/* 3. GROUPS */}
           {section === 'groups' ? (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
@@ -1021,101 +1093,118 @@ export function EnterpriseAdminView({
                   className="w-full max-w-xs rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
-              <div className="grid gap-3 md:grid-cols-2">
-                {groups.map((g) => (
-                  <Card key={g.id} className="p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-bold">{g.name}</p>
-                        <p className="text-[11px] text-slate-500">
-                          Owner: {g.owner.fullName} · {g.type} · {g.currency}
-                        </p>
+              {groups.length === 0 ? (
+                <Card className="p-6 text-center text-xs text-slate-500">No groups found.</Card>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {groups.map((g) => (
+                    <Card key={g.id} className="p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold">{g.name}</p>
+                          <p className="text-[11px] text-slate-500">
+                            Owner: {g.owner.fullName} · {g.type} · {g.currencyCode}
+                          </p>
+                        </div>
+                        <Badge tone={g.isArchived ? 'pending' : 'receivable'}>
+                          {g.isArchived ? 'Archived' : 'Active'}
+                        </Badge>
                       </div>
-                      <Badge tone={g.isArchived ? 'pending' : 'receivable'}>
-                        {g.isArchived ? 'Archived' : 'Active'}
-                      </Badge>
-                    </div>
-                    <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-                      {g._count.members} members · {g._count.expenses} expenses · {g._count.settlements} settlements
-                    </p>
-                    <div className="mt-3 flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          void apiFetch(`/admin/groups/${g.id}/archive`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ isArchived: !g.isArchived }),
-                          })
-                            .then(() => {
-                              showToast(g.isArchived ? 'Group restored' : 'Group archived');
-                              void loadSectionData();
+                      <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+                        {g.memberCount} members · {g.expenseCount} expenses · {g.settlementCount} settlements · Volume:{' '}
+                        <strong>{formatMoneyMinor(g.totalVolumeMinor, g.currencyCode)}</strong>
+                      </p>
+                      <div className="mt-3 flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            void apiFetch(`/admin/groups/${g.id}/archive`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ isArchived: !g.isArchived }),
                             })
-                            .catch((err) => showToast(err.message));
-                        }}
-                      >
-                        <Archive className="mr-1 h-3.5 w-3.5" />
-                        {g.isArchived ? 'Restore' : 'Archive'}
-                      </Button>
-                    </div>
-                  </Card>
-                ))}
-              </div>
+                              .then(() => {
+                                showToast(g.isArchived ? 'Group restored' : 'Group archived');
+                                void loadSectionData();
+                              })
+                              .catch((err) => showToast(err.message));
+                          }}
+                        >
+                          <Archive className="mr-1 h-3.5 w-3.5" />
+                          {g.isArchived ? 'Restore' : 'Archive'}
+                        </Button>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              )}
             </div>
           ) : null}
 
+          {/* 4. INVITATIONS */}
           {section === 'invitations' ? (
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
                   <tr>
-                    <th className="px-3 py-2">Masked Prefix</th>
+                    <th className="px-3 py-2">Masked Hash</th>
                     <th className="px-3 py-2">Group</th>
+                    <th className="px-3 py-2">Created By</th>
                     <th className="px-3 py-2">Usage</th>
                     <th className="px-3 py-2">Expires</th>
-                    <th className="px-3 py-2">Action</th>
+                    <th className="px-3 py-2">Status / Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {invitations.map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="px-3 py-2 font-mono">{inv.codePrefix}••••</td>
-                      <td className="px-3 py-2">{inv.group.name}</td>
-                      <td className="px-3 py-2">
-                        {inv.usedCount} / {inv.maxUses}
-                      </td>
-                      <td className="px-3 py-2">{formatIst(inv.expiresAt)}</td>
-                      <td className="px-3 py-2">
-                        {inv.revokedAt ? (
-                          <Badge tone="owed">Revoked</Badge>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              void apiFetch(`/admin/invitations/${inv.id}/revoke`, { method: 'POST' })
-                                .then(() => {
-                                  showToast('Invitation revoked');
-                                  void loadSectionData();
-                                })
-                                .catch((err) => showToast(err.message));
-                            }}
-                          >
-                            Revoke
-                          </Button>
-                        )}
+                  {invitations.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
+                        No group invitations recorded yet.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    invitations.map((inv) => (
+                      <tr key={inv.id}>
+                        <td className="px-3 py-2 font-mono">{inv.maskedHash}</td>
+                        <td className="px-3 py-2 font-semibold">{inv.group.name}</td>
+                        <td className="px-3 py-2">{inv.invitedBy.fullName}</td>
+                        <td className="px-3 py-2">
+                          {inv.usedCount} / {inv.maxUses}
+                        </td>
+                        <td className="px-3 py-2">{formatIst(inv.expiresAt)}</td>
+                        <td className="px-3 py-2">
+                          {inv.status !== 'ACTIVE' ? (
+                            <Badge tone="owed">{inv.status}</Badge>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                void apiFetch(`/admin/invitations/${inv.id}/revoke`, { method: 'POST' })
+                                  .then(() => {
+                                    showToast('Invitation revoked');
+                                    void loadSectionData();
+                                  })
+                                  .catch((err) => showToast(err.message));
+                              }}
+                            >
+                              Revoke
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
           ) : null}
 
+          {/* 5. ANALYTICS */}
           {section === 'analytics' && analytics ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   {(['1h', '24h', '7d', '30d', '90d'] as const).map((r) => (
                     <Button
                       key={r}
@@ -1134,7 +1223,11 @@ export function EnterpriseAdminView({
                     downloadCsv(
                       `pymet-analytics-${analyticsRange}.csv`,
                       ['Date', 'New Users', 'Expenses'],
-                      analytics.dailySeries.map((d) => [d.date, d.users, d.expenses]),
+                      analytics.expensesSeries.map((e) => [
+                        e.date,
+                        analytics.registrationsSeries.find((r) => r.date === e.date)?.count ?? 0,
+                        e.count,
+                      ]),
                     )
                   }
                 >
@@ -1142,71 +1235,114 @@ export function EnterpriseAdminView({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Registrations</p>
-                  <p className="text-xl font-bold">{analytics.registrations}</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Card className="p-4">
+                  <p className="text-[11px] text-slate-500">Registrations ({analytics.range})</p>
+                  <p className="text-2xl font-bold">
+                    {analytics.registrationsSeries.reduce((s, x) => s + x.count, 0)}
+                  </p>
                 </Card>
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Groups Created</p>
-                  <p className="text-xl font-bold">{analytics.groupsCreated}</p>
+                <Card className="p-4">
+                  <p className="text-[11px] text-slate-500">Expenses ({analytics.range})</p>
+                  <p className="text-2xl font-bold">
+                    {analytics.expensesSeries.reduce((s, x) => s + x.count, 0)}
+                  </p>
                 </Card>
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Expenses</p>
-                  <p className="text-xl font-bold">{analytics.expensesCreated}</p>
-                </Card>
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Settlements</p>
-                  <p className="text-xl font-bold">{analytics.settlementsCreated}</p>
+                <Card className="p-4">
+                  <p className="text-[11px] text-slate-500">Settlements Breakdown</p>
+                  <p className="mt-1 text-xs font-semibold">
+                    {analytics.settlementBreakdown.pending} pending · {analytics.settlementBreakdown.approved}{' '}
+                    approved · {analytics.settlementBreakdown.rejected} rejected
+                  </p>
                 </Card>
               </div>
 
               <div className="grid gap-3 md:grid-cols-2">
                 <Card className="p-4">
-                  <h3 className="mb-2 text-xs font-semibold">Currency Distribution</h3>
-                  <div className="space-y-2 text-xs">
-                    {analytics.currencyBreakdown.map((c) => (
-                      <div key={c.currency} className="flex justify-between">
-                        <span>{c.currency} ({c.count} groups)</span>
-                        <span className="font-semibold">{formatMoneyMinor(c.totalMinor, c.currency)}</span>
-                      </div>
-                    ))}
-                  </div>
+                  <h3 className="mb-3 text-xs font-semibold">Daily Expense Activity</h3>
+                  {analytics.expensesSeries.length === 0 ? (
+                    <p className="text-xs text-slate-500">No expenses in selected range.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {analytics.expensesSeries.slice(-10).map((d) => {
+                        const max = Math.max(1, ...analytics.expensesSeries.map((x) => x.count));
+                        return (
+                          <div key={d.date} className="flex items-center gap-2 text-xs">
+                            <span className="w-20 shrink-0 text-[11px] text-slate-500">{d.date}</span>
+                            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                              <div
+                                className="h-full rounded-full bg-brand-600"
+                                style={{ width: `${Math.round((d.count / max) * 100)}%` }}
+                              />
+                            </div>
+                            <span className="w-8 text-right font-semibold">{d.count}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </Card>
-                <Card className="p-4">
-                  <h3 className="mb-2 text-xs font-semibold">Top Expense Categories</h3>
-                  <div className="space-y-2 text-xs">
-                    {analytics.categoryBreakdown.map((cat) => (
-                      <div key={cat.category} className="flex justify-between">
-                        <span>{cat.category}</span>
-                        <span className="font-semibold">{cat.count}</span>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
+
+                <div className="space-y-3">
+                  <Card className="p-4">
+                    <h3 className="mb-2 text-xs font-semibold">Currency Distribution</h3>
+                    <div className="space-y-1.5 text-xs">
+                      {analytics.currencyDistribution.map((c) => (
+                        <div key={c.currency} className="flex justify-between">
+                          <span>{c.currency}</span>
+                          <span className="font-semibold">{c.groups} groups</span>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                  <Card className="p-4">
+                    <h3 className="mb-2 text-xs font-semibold">Category Distribution</h3>
+                    <div className="space-y-1.5 text-xs">
+                      {analytics.categoryDistribution.map((cat) => (
+                        <div key={cat.category} className="flex justify-between">
+                          <span>{cat.category}</span>
+                          <span className="font-semibold">{cat.count}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                </div>
               </div>
             </div>
           ) : null}
 
+          {/* 6. MONITORING */}
           {section === 'monitoring' && summary ? (
             <div className="grid gap-3 md:grid-cols-2">
-              <Card className="p-4 space-y-2 text-xs">
+              <Card className="space-y-3 p-4 text-xs">
                 <div className="flex items-center gap-2 font-semibold">
-                  <Cpu className="h-4 w-4 text-brand-600" /> Host CPU & Memory
+                  <Cpu className="h-4 w-4 text-brand-600" /> Host CPU, Memory & Disk
                 </div>
                 <p>Model: {summary.system.cpuModel} ({summary.system.cpuCores} cores)</p>
                 <p>1m Load Average: {summary.system.loadAverage1m}</p>
-                <p>
-                  RAM: {summary.system.usedRamMb} MB / {summary.system.totalRamMb} MB ({summary.system.ramUsedPercent}%)
-                </p>
-                <p>Node Heap: {summary.system.nodeHeapUsedMb} MB</p>
+                <div>
+                  <div className="mb-1 flex justify-between">
+                    <span>RAM Usage</span>
+                    <span>
+                      {summary.system.usedRamMb} MB / {summary.system.totalRamMb} MB ({summary.system.ramUsedPercent}%)
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div
+                      className="h-full bg-brand-600"
+                      style={{ width: `${Math.min(100, summary.system.ramUsedPercent)}%` }}
+                    />
+                  </div>
+                </div>
+                <p>Node Heap Used: {summary.system.nodeHeapUsedMb} MB</p>
                 {summary.system.diskTotalGb != null ? (
                   <p>
-                    Disk Free: {summary.system.diskFreeGb} GB / {summary.system.diskTotalGb} GB
+                    Disk Free: {summary.system.diskFreeGb} GB / {summary.system.diskTotalGb} GB (
+                    {summary.system.diskUsedPercent}% used)
                   </p>
                 ) : null}
               </Card>
-              <Card className="p-4 space-y-2 text-xs">
+              <Card className="space-y-2 p-4 text-xs">
                 <div className="flex items-center gap-2 font-semibold">
                   <Activity className="h-4 w-4 text-brand-600" /> API & Database Latency
                 </div>
@@ -1220,22 +1356,20 @@ export function EnterpriseAdminView({
             </div>
           ) : null}
 
+          {/* 7 & 8. DATABASE & BACKUPS */}
           {(section === 'database' || section === 'backups') && dbInfo ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-slate-600 dark:text-slate-300">
-                  Status: <Badge tone="receivable">{dbInfo.status}</Badge> · Size:{' '}
-                  <strong>{formatBytes(dbInfo.databaseSizeBytes)}</strong> · Connections:{' '}
-                  <strong>
-                    {dbInfo.activeConnections}/{dbInfo.maxConnections}
-                  </strong>
+                  Database Size: <strong>{dbInfo.databaseSize}</strong> · Active Connections:{' '}
+                  <strong>{dbInfo.activeConnections}</strong>
                 </div>
                 <Button
                   size="sm"
                   onClick={() => {
                     void apiFetch('/admin/backups', { method: 'POST' })
                       .then(() => {
-                        showToast('Logical JSON backup snapshot created');
+                        showToast('Verified backup snapshot created');
                         void loadSectionData();
                       })
                       .catch((err) => showToast(err.message));
@@ -1251,16 +1385,14 @@ export function EnterpriseAdminView({
                     <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
                       <tr>
                         <th className="px-3 py-2">Table</th>
-                        <th className="px-3 py-2">Est. Rows</th>
-                        <th className="px-3 py-2">Size</th>
+                        <th className="px-3 py-2">Total Size</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {dbInfo.tables.map((tb) => (
-                        <tr key={tb.tableName}>
-                          <td className="px-3 py-2 font-mono">{tb.tableName}</td>
-                          <td className="px-3 py-2">{tb.rowEstimate}</td>
-                          <td className="px-3 py-2">{formatBytes(tb.totalBytes)}</td>
+                      {dbInfo.tableSizes.map((tb) => (
+                        <tr key={tb.table_name}>
+                          <td className="px-3 py-2 font-mono">{tb.table_name}</td>
+                          <td className="px-3 py-2">{tb.total_size}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1268,46 +1400,59 @@ export function EnterpriseAdminView({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {dbInfo.backups.map((b) => (
-                    <Card key={b.id} className="p-3 text-xs flex flex-wrap justify-between gap-2">
-                      <div>
-                        <p className="font-semibold">{b.fileName}</p>
-                        <p className="text-[11px] font-mono text-slate-500">
-                          SHA-256: {b.checksumSha256.slice(0, 20)}...
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <Badge tone="receivable">{b.status}</Badge>
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          {formatBytes(b.sizeBytes)} · {formatIst(b.createdAt)}
-                        </p>
-                      </div>
+                  {dbInfo.backups.length === 0 ? (
+                    <Card className="p-6 text-center text-xs text-slate-500">
+                      No backup snapshots created yet. Click "Create Verified Snapshot" above.
                     </Card>
-                  ))}
+                  ) : (
+                    dbInfo.backups.map((b) => (
+                      <Card key={b.id} className="flex flex-wrap justify-between gap-2 p-3 text-xs">
+                        <div>
+                          <p className="font-semibold">{b.filename}</p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            SHA-256: {b.sha256Checksum.slice(0, 24)}...
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <Badge tone="receivable">{b.status}</Badge>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            {formatBytes(b.sizeBytes)} · {formatIst(b.createdAt)}
+                          </p>
+                        </div>
+                      </Card>
+                    ))
+                  )}
                 </div>
               )}
             </div>
           ) : null}
 
+          {/* 9. SMTP & EMAIL SETTINGS */}
           {section === 'email-settings' ? (
             <div className="space-y-4">
               <Card className="p-4">
-                <h3 className="mb-3 text-sm font-bold">SMTP Server Configuration</h3>
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="text-sm font-bold">SMTP Server Configuration</h3>
+                  <Badge tone={smtpPassConfigured ? 'receivable' : 'pending'}>
+                    {smtpPassConfigured ? 'Password Saved' : 'Password Not Set'}
+                  </Badge>
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     void apiFetch('/admin/smtp', {
                       method: 'PUT',
                       body: JSON.stringify({
-                        host: smtpHost,
-                        port: smtpPort,
-                        user: smtpUser,
-                        pass: smtpPass,
-                        from: smtpFrom,
+                        SMTP_HOST: smtpHost,
+                        SMTP_PORT: smtpPort,
+                        SMTP_USER: smtpUser,
+                        ...(smtpPass ? { SMTP_PASS: smtpPass } : {}),
+                        SMTP_FROM: smtpFrom,
                       }),
                     })
                       .then(() => {
                         setSmtpPass('');
+                        setSmtpPassConfigured(true);
                         showToast('SMTP settings saved securely');
                       })
                       .catch((err) => showToast(err.message));
@@ -1317,13 +1462,13 @@ export function EnterpriseAdminView({
                   <input
                     value={smtpHost}
                     onChange={(e) => setSmtpHost(e.target.value)}
-                    placeholder="SMTP Host"
+                    placeholder="SMTP Host (e.g. smtp.gmail.com)"
                     className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                   />
                   <input
                     value={smtpPort}
                     onChange={(e) => setSmtpPort(e.target.value)}
-                    placeholder="SMTP Port"
+                    placeholder="SMTP Port (e.g. 587)"
                     className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                   />
                   <input
@@ -1336,20 +1481,21 @@ export function EnterpriseAdminView({
                     type="password"
                     value={smtpPass}
                     onChange={(e) => setSmtpPass(e.target.value)}
-                    placeholder="App Password (leave blank to keep existing)"
+                    placeholder={smtpPassConfigured ? 'App Password saved (leave blank to keep)' : 'SMTP App Password'}
                     className="rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                   />
                   <input
                     value={smtpFrom}
                     onChange={(e) => setSmtpFrom(e.target.value)}
                     placeholder="Sender From Email"
-                    className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-800"
                   />
-                  <div className="sm:col-span-2 flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2 sm:col-span-2">
                     <Button type="submit" size="sm">
                       Save SMTP
                     </Button>
                     <input
+                      type="email"
                       value={testEmail}
                       onChange={(e) => setTestEmail(e.target.value)}
                       placeholder="Test recipient email"
@@ -1360,12 +1506,16 @@ export function EnterpriseAdminView({
                       size="sm"
                       variant="secondary"
                       onClick={() => {
-                        void apiFetch('/admin/smtp/test', {
+                        if (!testEmail) {
+                          showToast('Enter a valid recipient email first');
+                          return;
+                        }
+                        void apiFetch<{ sent: boolean; message?: string }>('/admin/smtp/test', {
                           method: 'POST',
-                          body: JSON.stringify({ to: testEmail }),
+                          body: JSON.stringify({ toEmail: testEmail }),
                         })
-                          .then(() => {
-                            showToast('Test email queued/sent');
+                          .then((res) => {
+                            showToast(res.sent ? 'Test email sent!' : `Test failed: ${res.message ?? 'SMTP error'}`);
                             void loadSectionData();
                           })
                           .catch((err) => showToast(err.message));
@@ -1379,80 +1529,107 @@ export function EnterpriseAdminView({
 
               <Card className="p-4">
                 <h3 className="mb-2 text-xs font-semibold">Recent Email Delivery Logs</h3>
-                <div className="space-y-1.5 text-xs">
-                  {emailLogs.map((l) => (
-                    <div key={l.id} className="flex items-center justify-between border-b border-slate-100 py-1.5 dark:border-slate-800">
-                      <span>
-                        <strong>{l.recipient}</strong> · {l.subject}
-                      </span>
-                      <Badge tone={l.status === 'SENT' ? 'receivable' : 'owed'}>{l.status}</Badge>
-                    </div>
-                  ))}
-                </div>
+                {emailLogs.length === 0 ? (
+                  <p className="text-xs text-slate-500">No email logs yet.</p>
+                ) : (
+                  <div className="space-y-1.5 text-xs">
+                    {emailLogs.map((l) => (
+                      <div
+                        key={l.id}
+                        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 py-1.5 dark:border-slate-800"
+                      >
+                        <div>
+                          <strong>{l.toEmail}</strong> · {l.subject}
+                          {l.errorMessage ? <p className="text-[11px] text-rose-600">{l.errorMessage}</p> : null}
+                        </div>
+                        <Badge tone={l.status === 'SENT' ? 'receivable' : 'owed'}>{l.status}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </Card>
             </div>
           ) : null}
 
+          {/* 10. SECURITY CENTER */}
           {section === 'security' && secInfo ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-3">
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Failed Logins (24h)</p>
-                  <p className="text-xl font-bold text-danger-600">{secInfo.failedLogins24h}</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Card className="p-4">
+                  <p className="text-[11px] text-slate-500">Currently Locked Accounts</p>
+                  <p className="text-2xl font-bold text-rose-600">{secInfo.lockedUsers.length}</p>
                 </Card>
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Lockouts (24h)</p>
-                  <p className="text-xl font-bold">{secInfo.lockouts24h}</p>
+                <Card className="p-4">
+                  <p className="text-[11px] text-slate-500">Recent Security Events</p>
+                  <p className="text-2xl font-bold">{secInfo.recentEvents.length}</p>
                 </Card>
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Rate Limits (24h)</p>
-                  <p className="text-xl font-bold">{secInfo.rateLimits24h}</p>
+                <Card className="p-4">
+                  <p className="text-[11px] text-slate-500">Recent Admin Audits</p>
+                  <p className="text-2xl font-bold">{secInfo.recentAudits.length}</p>
                 </Card>
               </div>
               <Card className="p-4">
-                <h3 className="mb-2 text-xs font-semibold">Recent Security Events</h3>
-                <div className="space-y-2 text-xs">
-                  {secInfo.recentEvents.map((ev) => (
-                    <div key={ev.id} className="flex items-center justify-between border-b border-slate-100 py-1.5 dark:border-slate-800">
-                      <div>
-                        <span className="font-semibold">{ev.eventType}</span>{' '}
-                        <span className="text-slate-500">({ev.ipAddress ?? 'unknown IP'})</span>
+                <h3 className="mb-2 text-xs font-semibold">Security Events</h3>
+                {secInfo.recentEvents.length === 0 ? (
+                  <p className="text-xs text-slate-500">No security events recorded.</p>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    {secInfo.recentEvents.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 py-1.5 dark:border-slate-800"
+                      >
+                        <div>
+                          <span className="font-semibold">{ev.eventType}</span>{' '}
+                          <span className="text-slate-500">({ev.ipAddress ?? 'unknown IP'})</span>
+                        </div>
+                        <span className="text-[11px] text-slate-500">{formatIst(ev.createdAt)}</span>
                       </div>
-                      <span className="text-[11px] text-slate-500">{formatIst(ev.createdAt)}</span>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </Card>
             </div>
           ) : null}
 
+          {/* 11. FINANCIAL MONITORING */}
           {section === 'financial-monitoring' && finInfo ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                 <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
                 Read-Only Ledger Monitor: Administrators cannot silently edit or delete user financial entries.
               </div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Recorded Expenses</p>
-                  <p className="text-xl font-bold">{finInfo.totals.expensesCount}</p>
+              <div className="grid gap-3 md:grid-cols-2">
+                <Card className="p-4">
+                  <h3 className="mb-2 text-xs font-semibold">Recorded Group Expense Totals</h3>
+                  <div className="space-y-2 text-xs">
+                    {finInfo.expenseTotals.map((e) => (
+                      <div key={e.currencyCode} className="flex justify-between">
+                        <span>{e.currencyCode} ({e.count} expenses)</span>
+                        <span className="font-semibold">{formatMoneyMinor(e.totalMinor, e.currencyCode)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </Card>
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Pending Settlements</p>
-                  <p className="text-xl font-bold">{finInfo.totals.pendingSettlements}</p>
-                </Card>
-                <Card className="p-3">
-                  <p className="text-[11px] text-slate-500">Approved Settlements</p>
-                  <p className="text-xl font-bold">{finInfo.totals.approvedSettlements}</p>
+                <Card className="p-4">
+                  <h3 className="mb-2 text-xs font-semibold">Settlement Status Breakdown</h3>
+                  <div className="space-y-2 text-xs">
+                    {finInfo.settlementStats.map((s, idx) => (
+                      <div key={`${s.status}-${s.currencyCode}-${idx}`} className="flex justify-between">
+                        <span>{s.status} · {s.currencyCode} ({s.count})</span>
+                        <span className="font-semibold">{formatMoneyMinor(s.totalMinor, s.currencyCode)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </Card>
               </div>
               <Card className="p-4">
-                <h3 className="mb-2 text-xs font-semibold">Group Financial Activity</h3>
-                <div className="space-y-2 text-xs">
-                  {finInfo.topGroups.map((g) => (
-                    <div key={g.id} className="flex justify-between">
-                      <span>{g.name} ({g.expenseCount} expenses)</span>
-                      <span className="font-semibold">{formatMoneyMinor(g.totalMinor, g.currency)}</span>
+                <h3 className="mb-2 text-xs font-semibold">Expense Categories</h3>
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                  {finInfo.categoryStats.map((c) => (
+                    <div key={c.category} className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800">
+                      <div className="text-[11px] text-slate-500">{c.category}</div>
+                      <div className="font-bold">{c.count}</div>
                     </div>
                   ))}
                 </div>
@@ -1460,6 +1637,7 @@ export function EnterpriseAdminView({
             </div>
           ) : null}
 
+          {/* 12. ANNOUNCEMENTS */}
           {section === 'notifications' ? (
             <div className="space-y-4">
               <Card className="p-4">
@@ -1529,9 +1707,16 @@ export function EnterpriseAdminView({
             </div>
           ) : null}
 
+          {/* 13. AUDIT LOGS */}
           {section === 'audit-logs' ? (
             <div className="space-y-3">
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <input
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder="Filter by action or actor..."
+                  className="w-full max-w-xs rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
                 <Button
                   size="sm"
                   variant="secondary"
@@ -1539,7 +1724,7 @@ export function EnterpriseAdminView({
                     downloadCsv(
                       'pymet-audit-logs.csv',
                       ['Timestamp', 'Actor', 'Action', 'Target'],
-                      auditLogs.map((l) => [
+                      filteredAudits.map((l) => [
                         l.createdAt,
                         l.actor.fullName,
                         l.action,
@@ -1552,11 +1737,16 @@ export function EnterpriseAdminView({
                 </Button>
               </div>
               <div className="space-y-1.5 text-xs">
-                {auditLogs.map((l) => (
-                  <Card key={l.id} className="p-3 flex flex-wrap justify-between gap-2">
+                {filteredAudits.map((l) => (
+                  <Card key={l.id} className="flex flex-wrap justify-between gap-2 p-3">
                     <div>
                       <span className="font-semibold">{l.action}</span> ·{' '}
                       <span className="text-slate-500">{l.actor.fullName}</span>
+                      {l.targetType ? (
+                        <span className="ml-2 text-[11px] text-slate-400">
+                          [{l.targetType}]
+                        </span>
+                      ) : null}
                     </div>
                     <span className="text-[11px] text-slate-500">{formatIst(l.createdAt)}</span>
                   </Card>
@@ -1565,25 +1755,79 @@ export function EnterpriseAdminView({
             </div>
           ) : null}
 
+          {/* 14. GLOBAL SETTINGS */}
           {section === 'settings' ? (
-            <Card className="p-4 space-y-3 text-xs">
-              <h3 className="text-sm font-bold">Global Application Settings (Requires Re-Auth)</h3>
+            <Card className="space-y-4 p-4 text-xs">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold">Global Application Settings</h3>
+                <Badge tone="pending">Requires Re-Auth</Badge>
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                {['appName', 'defaultCurrency', 'defaultLanguage', 'maintenanceMode'].map((key) => (
-                  <label key={key} className="block space-y-1">
-                    <span className="font-semibold">{key}</span>
-                    <input
-                      value={String(globalSettings[key] ?? '')}
-                      onChange={(e) =>
-                        setGlobalSettings((prev) => ({
-                          ...prev,
-                          [key]: key === 'maintenanceMode' ? e.target.value === 'true' : e.target.value,
-                        }))
-                      }
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                    />
-                  </label>
-                ))}
+                <label className="block space-y-1">
+                  <span className="font-semibold">Application Name</span>
+                  <input
+                    value={globalSettings.APP_NAME}
+                    onChange={(e) => setGlobalSettings((s) => ({ ...s, APP_NAME: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Default Currency</span>
+                  <select
+                    value={globalSettings.DEFAULT_CURRENCY}
+                    onChange={(e) => setGlobalSettings((s) => ({ ...s, DEFAULT_CURRENCY: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="INR">INR (₹)</option>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Default Language</span>
+                  <select
+                    value={globalSettings.DEFAULT_LANGUAGE}
+                    onChange={(e) => setGlobalSettings((s) => ({ ...s, DEFAULT_LANGUAGE: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="EN">English (EN)</option>
+                    <option value="BN">Bengali (BN)</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold">Max Group Members</span>
+                  <input
+                    type="number"
+                    min={2}
+                    max={500}
+                    value={globalSettings.MAX_GROUP_MEMBERS}
+                    onChange={(e) =>
+                      setGlobalSettings((s) => ({ ...s, MAX_GROUP_MEMBERS: Number(e.target.value) || 50 }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </label>
+                <label className="flex items-center gap-2 pt-2">
+                  <input
+                    type="checkbox"
+                    checked={globalSettings.MAINTENANCE_MODE}
+                    onChange={(e) =>
+                      setGlobalSettings((s) => ({ ...s, MAINTENANCE_MODE: e.target.checked }))
+                    }
+                  />
+                  <span className="font-semibold">Maintenance Mode</span>
+                </label>
+                <label className="flex items-center gap-2 pt-2">
+                  <input
+                    type="checkbox"
+                    checked={globalSettings.REGISTRATION_OPEN}
+                    onChange={(e) =>
+                      setGlobalSettings((s) => ({ ...s, REGISTRATION_OPEN: e.target.checked }))
+                    }
+                  />
+                  <span className="font-semibold">Allow Open Registrations</span>
+                </label>
               </div>
               <Button
                 size="sm"
@@ -1601,17 +1845,57 @@ export function EnterpriseAdminView({
             </Card>
           ) : null}
 
+          {/* 15. SYSTEM INFO */}
           {section === 'system' && summary ? (
-            <Card className="p-4 space-y-2 text-xs">
+            <Card className="space-y-2 p-4 text-xs">
               <h3 className="text-sm font-bold">Runtime & Environment</h3>
+              <p>App Version: {summary.appVersion}</p>
               <p>Environment: {summary.nodeEnv}</p>
+              <p>Local Test Auth Enabled: {summary.localTestAuthEnabled ? 'Yes' : 'No'}</p>
               <p>OS: {summary.system.platform} ({summary.system.arch})</p>
+              <p>CPU: {summary.system.cpuModel} ({summary.system.cpuCores} cores)</p>
               <p>Server Time (IST): {formatIst(summary.serverTimeIst)}</p>
               <p>Uptime: {summary.uptimeSeconds} seconds</p>
             </Card>
           ) : null}
         </main>
       </div>
+
+      {/* Inspect User Modal */}
+      {selectedUser ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <Card className="max-h-[85vh] w-full max-w-lg overflow-y-auto p-5 text-xs">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold">{selectedUser.fullName}</h3>
+              <button type="button" onClick={() => setSelectedUser(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              <p>Email: {selectedUser.email ?? '—'}</p>
+              <p>Mobile: {selectedUser.mobileNumber ?? '—'}</p>
+              <p>Status: {selectedUser.status} · MFA: {selectedUser.adminMfaEnabled ? 'Enabled' : 'Disabled'}</p>
+              <p>Currency: {selectedUser.defaultCurrency} · Language: {selectedUser.preferredLanguage}</p>
+              <p className="pt-2 font-semibold">Groups ({selectedUser.groupMemberships.length})</p>
+              <ul className="list-disc pl-4">
+                {selectedUser.groupMemberships.map((gm) => (
+                  <li key={gm.group.id}>
+                    {gm.group.name} ({gm.role}, {gm.group.currencyCode})
+                  </li>
+                ))}
+              </ul>
+              <p className="pt-2 font-semibold">Active Sessions ({selectedUser.sessions.length})</p>
+              <ul className="list-disc pl-4">
+                {selectedUser.sessions.map((s) => (
+                  <li key={s.id}>
+                    {s.deviceName ?? 'Unknown Device'} · {s.ipAddress ?? '—'}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Card>
+        </div>
+      ) : null}
 
       {/* Re-auth Modal */}
       {reauthOpen ? (
@@ -1657,7 +1941,7 @@ export function EnterpriseAdminView({
             <p className="mt-1 text-xs text-slate-500">
               Add this Base32 secret to Google Authenticator or Authy, then enter the 6-digit code:
             </p>
-            <div className="mt-2 rounded-lg bg-slate-100 p-2 font-mono text-xs select-all dark:bg-slate-800">
+            <div className="mt-2 select-all rounded-lg bg-slate-100 p-2 font-mono text-xs dark:bg-slate-800">
               {mfaSecret}
             </div>
             <form onSubmit={handleEnableMfa} className="mt-3 space-y-3">
