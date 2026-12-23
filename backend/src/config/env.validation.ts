@@ -56,7 +56,7 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
     JWT_ACCESS_SECRET: jwtAccessSecret,
     JWT_REFRESH_SECRET: jwtRefreshSecret,
     ACCESS_TOKEN_TTL: String(config.ACCESS_TOKEN_TTL ?? '15m'),
-    REFRESH_TOKEN_TTL_DAYS: Number(config.REFRESH_TOKEN_TTL_DAYS ?? 30),
+    REFRESH_TOKEN_TTL_DAYS: Number(config.REFRESH_TOKEN_TTL_DAYS ?? 3650),
     UPLOAD_DIR: String(config.UPLOAD_DIR ?? './uploads'),
     MAX_UPLOAD_BYTES: Number(config.MAX_UPLOAD_BYTES ?? 5242880),
   };

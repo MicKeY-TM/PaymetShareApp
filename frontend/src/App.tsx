@@ -61,6 +61,13 @@ export function App() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
     () => (window.__deferredInstallPrompt as BeforeInstallPromptEvent | undefined) ?? null,
   );
+  const [isInstalledApp] = useState<boolean>(() => {
+    const standaloneMatch = window.matchMedia?.('(display-mode: standalone)').matches;
+    const iosStandalone = Boolean(
+      (window.navigator as unknown as { standalone?: boolean }).standalone,
+    );
+    return Boolean(standaloneMatch || iosStandalone);
+  });
 
   useEffect(() => {
     const syncPrompt = () => {
@@ -213,7 +220,8 @@ export function App() {
         language={language}
         onChangeLanguage={setLanguage}
         onAuthenticated={(u) => setUser(u)}
-        canInstall={Boolean(installPrompt)}
+        isInstalledApp={isInstalledApp}
+        canInstall={!isInstalledApp && Boolean(installPrompt)}
         onInstallApp={() => {
           if (!installPrompt) return;
           void installPrompt.prompt();

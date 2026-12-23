@@ -35,6 +35,7 @@ interface AuthViewProps {
   language: Language;
   onChangeLanguage: (lang: Language) => void;
   onAuthenticated: (user: UserProfile) => void;
+  isInstalledApp?: boolean;
   canInstall?: boolean;
   onInstallApp?: () => void;
 }
@@ -45,6 +46,7 @@ export function AuthView({
   language,
   onChangeLanguage,
   onAuthenticated,
+  isInstalledApp = false,
   canInstall,
   onInstallApp,
 }: AuthViewProps) {
@@ -218,41 +220,35 @@ export function AuthView({
       <div className="pointer-events-none fixed -bottom-24 -right-24 h-80 w-80 rounded-full bg-emerald-500/10 blur-3xl" />
 
       <div className="relative z-10 grid w-full max-w-5xl grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-10">
-        {/* Left Section: Brand Introduction */}
-        <div className="hidden space-y-5 lg:col-span-5 lg:block">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#0755D9]/20 bg-[#EAF2FF] px-3.5 py-1.5 text-xs font-semibold text-[#0755D9] dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+        {/* Left Section: Premium Sapphire Brand Showcase */}
+        <div className="hidden overflow-hidden rounded-3xl bg-gradient-to-br from-[#0B1F52] via-[#0755D9] to-[#0D6EFD] p-7 text-white shadow-2xl shadow-[#0755D9]/20 lg:col-span-5 lg:block">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-blue-100 backdrop-blur">
             <Sparkles className="h-3.5 w-3.5" />
             Smart Group Expense & Tally Ledger
           </div>
 
-          <h2 className="text-3xl font-extrabold leading-tight tracking-tight text-[#101828] dark:text-white xl:text-4xl">
+          <h2 className="mt-5 text-3xl font-extrabold leading-tight tracking-tight text-white">
             Split bills fairly. Settle with confidence.
           </h2>
 
-          <p className="text-sm leading-relaxed text-[#64748B] dark:text-slate-300">
+          <p className="mt-3 text-sm leading-relaxed text-blue-100/90">
             Track group trips, room sharing, and private personal finances with exact integer ledger
             math, two-party settlement approvals, and instant sync across mobile & desktop.
           </p>
 
-          <div className="space-y-2.5 pt-1">
-            <div className="flex items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white/90 px-4 py-3 text-xs font-semibold text-[#101828] shadow-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF2FF] text-[#0755D9]">
-                <CheckCircle2 className="h-4 w-4" />
-              </div>
+          <div className="mt-6 space-y-2.5">
+            <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-xs font-semibold text-white backdrop-blur">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
               <span>6 Split Modes · Multi-Payer · Live Preview</span>
             </div>
 
-            <div className="flex items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white/90 px-4 py-3 text-xs font-semibold text-[#101828] shadow-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF2FF] text-[#0755D9]">
-                <ShieldCheck className="h-4 w-4" />
-              </div>
-              <span>Two-Party Settlement Approval & Tally PDF/Excel</span>
+            <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-xs font-semibold text-white backdrop-blur">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
+              <span>Argon2id Salted · Brute-Force Protected · Tally PDF</span>
             </div>
 
-            <div className="flex items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white/90 px-4 py-3 text-xs font-semibold text-[#101828] shadow-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF2FF] text-[#0755D9]">
-                <Smartphone className="h-4 w-4" />
-              </div>
+            <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-xs font-semibold text-white backdrop-blur">
+              <Smartphone className="h-4 w-4 shrink-0 text-emerald-300" />
               <span>Installable Android & iOS Mobile App (PWA)</span>
             </div>
           </div>
@@ -277,18 +273,20 @@ export function AuthView({
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (canInstall && onInstallApp) onInstallApp();
-                  else setShowInstallHint((v) => !v);
-                }}
-                title="Install App on Chrome / Android"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0755D9] shadow-sm transition hover:bg-[#EAF2FF] dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
-              >
-                <Chrome className="h-3.5 w-3.5" />
-                <span>Install</span>
-              </button>
+              {!isInstalledApp ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (canInstall && onInstallApp) onInstallApp();
+                    else setShowInstallHint((v) => !v);
+                  }}
+                  title="Install App on Chrome / Android"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0755D9] shadow-sm transition hover:bg-[#EAF2FF] dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+                >
+                  <Chrome className="h-3.5 w-3.5" />
+                  <span>Install</span>
+                </button>
+              ) : null}
 
               <select
                 value={language}

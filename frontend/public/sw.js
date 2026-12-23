@@ -1,5 +1,5 @@
-const CACHE_NAME = 'pymet-sharing-shell-v1';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const CACHE_NAME = 'pymet-sharing-shell-v2';
+const SHELL_ASSETS = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,6 +22,23 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || request.url.includes('/api/') || request.url.includes('/ws')) {
     return;
   }
+
+  // Network-first for HTML navigation so installed PWA always receives server updates automatically
+  if (request.mode === 'navigate' || request.destination === 'document') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request).then((c) => c || caches.match('/index.html'))),
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request)
