@@ -643,3 +643,10 @@ model PlatformAuditLog {
   @@index([action, createdAt])
   @@index([actorId, createdAt])
 }
+
+model SystemConfig {
+  key       String   @id @db.VarChar(100)
+  value     String   @db.Text
+  isSecret  Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}

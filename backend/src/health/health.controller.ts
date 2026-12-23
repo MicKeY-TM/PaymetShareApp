@@ -1,6 +1,15 @@
 import { Controller, Get } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
+export function formatIstNow(): string {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+    hour12: true,
+  }).format(new Date());
+}
+
 @Controller('health')
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
@@ -22,6 +31,8 @@ export class HealthController {
       service: 'pymet-sharing-backend',
       database: dbStatus,
       timestamp: new Date().toISOString(),
+      serverTimeIst: formatIstNow(),
+      timezone: 'Asia/Kolkata (IST)',
     };
   }
 }

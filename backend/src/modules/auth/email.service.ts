@@ -1,16 +1,32 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as nodemailer from 'nodemailer';
+import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
 
+  constructor(private readonly prisma?: PrismaService) {}
+
+  private async getSmtpConfig() {
+    const dbRows = this.prisma
+      ? await this.prisma.systemConfig.findMany({
+          where: { key: { in: ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM'] } },
+        })
+      : [];
+    const map = new Map(dbRows.map((r) => [r.key, r.value]));
+
+    const host = map.get('SMTP_HOST') || process.env.SMTP_HOST || '';
+    const port = Number(map.get('SMTP_PORT') || process.env.SMTP_PORT || 587);
+    const user = map.get('SMTP_USER') || process.env.SMTP_USER || '';
+    const pass = map.get('SMTP_PASS') || process.env.SMTP_PASS || '';
+    const from = map.get('SMTP_FROM') || process.env.SMTP_FROM || user || 'noreply@pymetsharing.local';
+
+    return { host, port, user, pass, from };
+  }
+
   async sendVerificationOtp(toEmail: string, fullName: string, otp: string): Promise<boolean> {
-    const host = process.env.SMTP_HOST;
-    const port = Number(process.env.SMTP_PORT ?? 587);
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
-    const from = process.env.SMTP_FROM ?? user ?? 'noreply@pymetsharing.local';
+    const { host, port, user, pass, from } = await this.getSmtpConfig();
 
     if (!host || !user || !pass) {
       this.logger.log(`[DEV EMAIL OTP] To: ${toEmail} | OTP: ${otp}`);
@@ -36,11 +52,7 @@ export class EmailService {
   }
 
   async sendPasswordResetToken(toEmail: string, fullName: string, resetCode: string): Promise<boolean> {
-    const host = process.env.SMTP_HOST;
-    const port = Number(process.env.SMTP_PORT ?? 587);
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
-    const from = process.env.SMTP_FROM ?? user ?? 'noreply@pymetsharing.local';
+    const { host, port, user, pass, from } = await this.getSmtpConfig();
 
     if (!host || !user || !pass) {
       this.logger.log(`[DEV PASSWORD RESET] To: ${toEmail} | Code: ${resetCode}`);
@@ -63,5 +75,25 @@ export class EmailService {
     });
 
     return true;
+  }
+
+  async sendTestEmail(toEmail: string): Promise<{ sent: boolean; message: string }> {
+    const { host, port, user, pass, from } = await this.getSmtpConfig();
+    if (!host || !user || !pass) {
+      return { sent: false, message: 'SMTP_HOST, SMTP_USER, or SMTP_PASS is not configured.' };
+    }
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: port === 465,
+      auth: { user, pass },
+    });
+    await transporter.sendMail({
+      from,
+      to: toEmail,
+      subject: 'PymetSharing — SMTP Test Successful',
+      text: `SMTP test email from PymetSharing at ${new Date().toISOString()}`,
+    });
+    return { sent: true, message: `Test email sent to ${toEmail}` };
   }
 }

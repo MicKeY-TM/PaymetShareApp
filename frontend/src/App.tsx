@@ -5,6 +5,7 @@ import { Badge } from './components/ui/Badge';
 import { Button } from './components/ui/Button';
 import { Card } from './components/ui/Card';
 import { AuthView, type UserProfile } from './features/auth/AuthView';
+import { SecretAdminView } from './features/admin/SecretAdminView';
 import { DashboardView } from './features/dashboard/DashboardView';
 import { GroupsListView } from './features/groups/GroupsListView';
 import { GroupWorkspaceView } from './features/groups/GroupWorkspaceView';
@@ -20,6 +21,7 @@ import {
   removeOfflineDraft,
   setStoredTokens,
 } from './lib/api';
+import { formatIst, playNotificationSound } from './lib/sound';
 
 interface NotificationItem {
   id: string;
@@ -34,7 +36,11 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-function parseRoute(pathname: string): { tab: NavTab; groupId: string | null } {
+function parseRoute(pathname: string): {
+  tab: NavTab | 'secret-admin';
+  groupId: string | null;
+} {
+  if (pathname === '/moni-mickey-krishna-admin') return { tab: 'secret-admin', groupId: null };
   const match = pathname.match(/^\/groups\/([^/]+)$/);
   if (match) return { tab: 'groups', groupId: match[1] };
   if (pathname === '/personal') return { tab: 'personal', groupId: null };
@@ -164,6 +170,7 @@ export function App() {
 
     const socket = io('/ws', { auth: { token: tokens.accessToken } });
     socket.on('notification', (payload?: { type?: string; senderName?: string; preview?: string }) => {
+      playNotificationSound();
       void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         const title =
@@ -175,7 +182,15 @@ export function App() {
           (payload?.type ? payload.type.replace(/_/g, ' ') : 'New group or settlement activity');
         if ('serviceWorker' in navigator) {
           void navigator.serviceWorker.ready
-            .then((reg) => reg.showNotification(title, { body, icon: '/icon-192.png' }))
+            .then((reg) =>
+              reg.showNotification(title, {
+                body,
+                icon: '/icon-192.png',
+                badge: '/icon-192.png',
+                silent: false,
+                vibrate: [200, 100, 200],
+              } as NotificationOptions),
+            )
             .catch(() => new Notification(title, { body, icon: '/icon-192.png' }));
         } else {
           new Notification(title, { body, icon: '/icon-192.png' });
@@ -238,7 +253,7 @@ export function App() {
 
   return (
     <AppShell
-      activeTab={route.tab}
+      activeTab={route.tab === 'secret-admin' ? 'home' : route.tab}
       onSelectTab={handleSelectTab}
       language={language}
       onChangeLanguage={setLanguage}
@@ -275,6 +290,15 @@ export function App() {
               {t(language, 'syncNow')}
             </Button>
           </div>
+        ) : null}
+
+        {route.tab === 'secret-admin' ? (
+          <SecretAdminView
+            user={user}
+            onUnlocked={() => {
+              void apiFetch<UserProfile>('/auth/me').then((profile) => setUser(profile));
+            }}
+          />
         ) : null}
 
         {route.tab === 'home' ? (
@@ -359,7 +383,7 @@ export function App() {
                   <div key={n.id} className="flex items-center justify-between py-2.5 text-sm">
                     <div>
                       <p className="font-medium">{n.type}</p>
-                      <p className="text-xs text-slate-500">{n.createdAt.slice(0, 19)}</p>
+                      <p className="text-xs text-slate-500">{formatIst(n.createdAt)} IST</p>
                     </div>
                     <Badge tone={n.isRead ? 'neutral' : 'brand'}>
                       {n.isRead ? 'Read' : 'New'}

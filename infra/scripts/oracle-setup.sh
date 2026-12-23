@@ -61,6 +61,7 @@ if [ ! -f "$APP_DIR/.env" ]; then
   DB_PASS="$(openssl rand -hex 16)"
   JWT_ACC="$(openssl rand -hex 32)"
   JWT_REF="$(openssl rand -hex 32)"
+  ADMIN_PASS="$(openssl rand -hex 12)"
   cat > "$APP_DIR/.env" <<EOF
 NODE_ENV=production
 PORT=3000
@@ -76,6 +77,7 @@ JWT_REFRESH_SECRET=${JWT_REF}
 ACCESS_TOKEN_TTL=15m
 REFRESH_TOKEN_TTL_DAYS=3650
 ENABLE_LOCAL_TEST_AUTH=false
+ADMIN_PANEL_PASSCODE=${ADMIN_PASS}
 
 SMTP_HOST=
 SMTP_PORT=587

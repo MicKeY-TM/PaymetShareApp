@@ -1,6 +1,7 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { TrafficMiddleware } from './common/traffic.middleware';
 import { validateEnv } from './config/env.validation';
 import { HealthController } from './health/health.controller';
 import { AdminModule } from './modules/admin/admin.module';
@@ -39,4 +40,8 @@ import { PrismaModule } from './prisma/prisma.module';
   ],
   controllers: [HealthController],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(TrafficMiddleware).forRoutes('*');
+  }
+}

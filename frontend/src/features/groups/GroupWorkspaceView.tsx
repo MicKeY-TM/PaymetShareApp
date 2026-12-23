@@ -20,6 +20,7 @@ import { apiFetch, getStoredTokens } from '../../lib/api';
 import { copyText } from '../../lib/clipboard';
 import { generateUuid } from '../../lib/id';
 import { formatMinor } from '../../lib/money';
+import { formatIst, formatIstTimeOnly } from '../../lib/sound';
 import { AddExpenseModal } from './AddExpenseModal';
 
 type SectionTab =
@@ -792,10 +793,7 @@ export function GroupWorkspaceView({
                       ) : null}
                       <p className="break-words">{msg.content}</p>
                       <p className="mt-0.5 text-right text-[10px] opacity-70">
-                        {new Date(msg.createdAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatIstTimeOnly(msg.createdAt)}
                       </p>
                     </div>
                   </div>
@@ -1048,7 +1046,7 @@ export function GroupWorkspaceView({
                 </div>
                 <p className="mt-1 text-xs text-slate-700 dark:text-slate-300">{item.summary}</p>
                 <p className="mt-1 text-[10px] text-slate-400">
-                  {new Date(item.createdAt).toLocaleString()}
+                  {formatIst(item.createdAt)} IST
                 </p>
               </div>
             ))}
