@@ -592,7 +592,7 @@ export function GroupWorkspaceView({
                     </span>
                     {ex.status === 'POSTED' ? (
                       <>
-                        {ex.createdById === currentUserId || isAdminOrOwner ? (
+                        {ex.createdById === currentUserId ? (
                           <>
                             <Button
                               size="sm"
@@ -611,7 +611,7 @@ export function GroupWorkspaceView({
                                 if (window.confirm(`Delete "${ex.title}" from group expenses?`)) {
                                   void apiFetch(`/expenses/${ex.id}/reverse`, {
                                     method: 'POST',
-                                    body: JSON.stringify({ reason: 'Deleted by member' }),
+                                    body: JSON.stringify({ reason: 'Deleted by creator' }),
                                   }).then(() => loadAll());
                                 }
                               }}
@@ -619,17 +619,40 @@ export function GroupWorkspaceView({
                               <Trash2 className="h-3.5 w-3.5" /> Delete
                             </Button>
                           </>
+                        ) : isAdminOrOwner ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Reverse "${ex.title}"? This removes it from calculations and notifies the creator.`,
+                                )
+                              ) {
+                                void apiFetch(`/expenses/${ex.id}/reverse`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ reason: 'Reversed by group admin' }),
+                                }).then(() => loadAll());
+                              }
+                            }}
+                          >
+                            Reverse
+                          </Button>
                         ) : null}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setReportingExpenseId(ex.id);
-                            setReportReason('');
-                          }}
-                        >
-                          <Flag className="h-3.5 w-3.5" /> Report
-                        </Button>
+                        {ex.createdById !== currentUserId &&
+                        (ex.payers.some((p) => p.userId === currentUserId) ||
+                          ex.splits.some((sp) => sp.userId === currentUserId && sp.isParticipant)) ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setReportingExpenseId(ex.id);
+                              setReportReason('');
+                            }}
+                          >
+                            <Flag className="h-3.5 w-3.5" /> Report
+                          </Button>
+                        ) : null}
                       </>
                     ) : null}
                   </div>
@@ -979,7 +1002,7 @@ export function GroupWorkspaceView({
                             </Button>
                           </>
                         ) : null}
-                        {(s.debtorId === currentUserId || isAdminOrOwner) &&
+                        {(s.debtorId === currentUserId || s.creditorId === currentUserId) &&
                         ['UNPAID', 'PAYMENT_REQUESTED', 'PENDING_APPROVAL'].includes(s.status) ? (
                           <Button
                             size="sm"
@@ -994,16 +1017,18 @@ export function GroupWorkspaceView({
                             Cancel
                           </Button>
                         ) : null}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setReportingSettlementId(s.id);
-                            setSettlementReportReason('');
-                          }}
-                        >
-                          <Flag className="h-3.5 w-3.5" /> Report
-                        </Button>
+                        {s.debtorId === currentUserId || s.creditorId === currentUserId ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setReportingSettlementId(s.id);
+                              setSettlementReportReason('');
+                            }}
+                          >
+                            <Flag className="h-3.5 w-3.5" /> Report
+                          </Button>
+                        ) : null}
                       </div>
                     </div>
                     {reportingSettlementId === s.id ? (

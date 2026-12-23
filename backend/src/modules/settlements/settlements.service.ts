@@ -406,11 +406,10 @@ export class SettlementsService {
   async cancel(settlementId: string, actorId: string, dto: CancelSettlementDto) {
     const settlement = await this.prisma.settlement.findUnique({ where: { id: settlementId } });
     if (!settlement) throw new NotFoundException('Settlement not found');
-    const member = await this.groupsService.assertActiveMember(settlement.groupId, actorId);
+    await this.groupsService.assertActiveMember(settlement.groupId, actorId);
 
-    const isAdminOrOwner = member.role === 'ADMIN' || member.role === 'OWNER';
-    if (settlement.debtorId !== actorId && !isAdminOrOwner) {
-      throw new ForbiddenException('Only the debtor or a group admin can cancel');
+    if (settlement.debtorId !== actorId && settlement.creditorId !== actorId) {
+      throw new ForbiddenException('Only the payer or receiver involved can cancel this settlement');
     }
 
     if (!['UNPAID', 'PAYMENT_REQUESTED', 'PENDING_APPROVAL'].includes(settlement.status)) {
@@ -461,6 +460,10 @@ export class SettlementsService {
     const settlement = await this.prisma.settlement.findUnique({ where: { id: settlementId } });
     if (!settlement) throw new NotFoundException('Settlement not found');
     await this.groupsService.assertActiveMember(settlement.groupId, actorId);
+
+    if (settlement.debtorId !== actorId && settlement.creditorId !== actorId) {
+      throw new ForbiddenException('Only the debtor or creditor in this settlement can report it');
+    }
 
     const admins = await this.prisma.groupMember.findMany({
       where: { groupId: settlement.groupId, status: 'ACTIVE', role: { in: ['OWNER', 'ADMIN'] } },

@@ -373,7 +373,11 @@ export class ExpensesService {
     });
     if (!expense) throw new NotFoundException('Expense not found');
 
-    await this.groupsService.assertActiveMember(expense.groupId, actorId, 'MEMBER');
+    const member = await this.groupsService.assertActiveMember(expense.groupId, actorId, 'MEMBER');
+    const isAdminOrOwner = member.role === 'ADMIN' || member.role === 'OWNER';
+    if (expense.createdById !== actorId && !isAdminOrOwner) {
+      throw new ForbiddenException('Only the expense creator or group admin can reverse/delete');
+    }
 
     if (expense.status !== 'POSTED') {
       throw new ConflictException(`Expense is already ${expense.status}`);
@@ -417,6 +421,19 @@ export class ExpensesService {
         },
       });
 
+      if (expense.createdById !== actorId) {
+        await tx.notification.create({
+          data: {
+            userId: expense.createdById,
+            groupId: expense.groupId,
+            type: 'EXPENSE_REVERSED',
+            titleKey: 'notification.expense_reversed.title',
+            bodyKey: 'notification.expense_reversed.body',
+            paramsJson: { expenseId: expense.id, title: expense.title },
+          },
+        });
+      }
+
       const updatedGroup = await tx.group.update({
         where: { id: expense.groupId },
         data: { syncSequence: { increment: 1 } },
@@ -436,6 +453,12 @@ export class ExpensesService {
         eventType: 'EXPENSE_REVERSED',
         expenseId: expense.id,
       });
+      if (expense.createdById !== actorId) {
+        this.realtime?.emitToUser(expense.createdById, 'notification', {
+          type: 'EXPENSE_REVERSED',
+          preview: `Admin reversed "${expense.title}". Please review and re-add if needed.`,
+        });
+      }
 
       return { reversed: true, expenseId: expense.id };
     });
@@ -448,10 +471,9 @@ export class ExpensesService {
       throw new ConflictException(`Cannot edit expense in status ${existing.status}`);
     }
 
-    const member = await this.groupsService.assertActiveMember(existing.groupId, actorId, 'MEMBER');
-    const isAdminOrOwner = member.role === 'ADMIN' || member.role === 'OWNER';
-    if (existing.createdById !== actorId && !isAdminOrOwner) {
-      throw new ForbiddenException('Only the expense creator or group admin can edit this expense');
+    await this.groupsService.assertActiveMember(existing.groupId, actorId, 'MEMBER');
+    if (existing.createdById !== actorId) {
+      throw new ForbiddenException('Only the user who added this expense can edit it');
     }
 
     const amountMinor = BigInt(dto.amountMinor);
@@ -465,7 +487,7 @@ export class ExpensesService {
     if (payerSum !== amountMinor) {
       throw new BadRequestException('Total paid must equal expense amount');
     }
-    if (dto.payers.length === 1 && dto.payers[0].userId !== existing.createdById && !isAdminOrOwner) {
+    if (dto.payers.length === 1 && dto.payers[0].userId !== existing.createdById) {
       throw new ForbiddenException('Single-payer expense must belong to the creator');
     }
 

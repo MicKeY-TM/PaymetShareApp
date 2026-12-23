@@ -64,6 +64,9 @@ export function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [draftCount, setDraftCount] = useState(getOfflineDrafts().length);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission>(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'denied',
+  );
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
     () => (window.__deferredInstallPrompt as BeforeInstallPromptEvent | undefined) ?? null,
   );
@@ -187,11 +190,13 @@ export function App() {
                 body,
                 icon: '/icon-192.png',
                 badge: '/icon-192.png',
+                tag: `pymet-${Date.now()}`,
+                renotify: true,
                 silent: false,
                 vibrate: [200, 100, 200],
               } as NotificationOptions),
             )
-            .catch(() => new Notification(title, { body, icon: '/icon-192.png' }));
+            .catch(() => {});
         } else {
           new Notification(title, { body, icon: '/icon-192.png' });
         }
@@ -273,6 +278,22 @@ export function App() {
               }}
             >
               Install App
+            </Button>
+          </div>
+        ) : null}
+
+        {notifPerm === 'default' ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-brand-50 px-4 py-2 text-xs text-brand-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+            <span className="font-medium">
+              Allow phone notifications for instant chat, expense & settlement alerts
+            </span>
+            <Button
+              size="sm"
+              onClick={() =>
+                void Notification.requestPermission().then((p) => setNotifPerm(p))
+              }
+            >
+              Allow Alerts
             </Button>
           </div>
         ) : null}
