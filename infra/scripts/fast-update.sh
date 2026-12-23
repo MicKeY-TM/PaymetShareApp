@@ -15,31 +15,44 @@ if ! docker ps >/dev/null 2>&1; then
   DOCKER="sudo docker"
 fi
 
+FORCE=false
+if [ "${1:-}" = "--force" ] || [ "${1:-}" = "-f" ]; then
+  FORCE=true
+fi
+
 OLD_SHA="$(git rev-parse HEAD)"
 git pull origin main
 NEW_SHA="$(git rev-parse HEAD)"
 
-if [ "$OLD_SHA" = "$NEW_SHA" ]; then
-  echo "[OK] Already up to date ($NEW_SHA)."
+if [ "$OLD_SHA" = "$NEW_SHA" ] && [ "$FORCE" = false ]; then
+  echo "[INFO] Git is already at latest commit ($NEW_SHA)."
+  echo "[INFO] If you ran 'git pull' manually before this script, run with --force:"
+  echo "       bash infra/scripts/fast-update.sh --force"
   exit 0
 fi
-
-CHANGED_FILES="$(git diff --name-only "$OLD_SHA" "$NEW_SHA")"
-echo "[INFO] Changed files:"
-echo "$CHANGED_FILES"
 
 BUILD_BACKEND=false
 BUILD_FRONTEND=false
 RUN_MIGRATE=false
 
-if echo "$CHANGED_FILES" | grep -qE '^backend/'; then
+if [ "$FORCE" = true ]; then
   BUILD_BACKEND=true
-fi
-if echo "$CHANGED_FILES" | grep -qE '^frontend/'; then
   BUILD_FRONTEND=true
-fi
-if echo "$CHANGED_FILES" | grep -qE '^backend/prisma/migrations/'; then
   RUN_MIGRATE=true
+else
+  CHANGED_FILES="$(git diff --name-only "$OLD_SHA" "$NEW_SHA")"
+  echo "[INFO] Changed files:"
+  echo "$CHANGED_FILES"
+
+  if echo "$CHANGED_FILES" | grep -qE '^backend/'; then
+    BUILD_BACKEND=true
+  fi
+  if echo "$CHANGED_FILES" | grep -qE '^frontend/'; then
+    BUILD_FRONTEND=true
+  fi
+  if echo "$CHANGED_FILES" | grep -qE '^backend/prisma/migrations/'; then
+    RUN_MIGRATE=true
+  fi
 fi
 
 # Build sequentially to prevent 1GB RAM swap thrashing on Oracle Micro VM
