@@ -1,8 +1,11 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { AdminRole, UserStatus } from '@prisma/client';
 import * as argon2 from 'argon2';
@@ -14,14 +17,358 @@ import { getTrafficStats } from '../../common/traffic.middleware';
 import { formatIstNow } from '../../health/health.controller';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailService } from '../auth/email.service';
-import { generateBase32Secret, verifyTotp } from './admin-rbac';
+import {
+  decryptAdminSessionCookie,
+  encryptAdminSessionCookie,
+  generateBase32Secret,
+  verifyTotp,
+} from './admin-rbac';
+
+const ADMIN_CONFIG_KEY = 'ADMIN_MICKEY_CONFIG';
+const ADMIN_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface BruteForceEntry {
+  failures: number;
+  lockedUntil: number;
+  lastFailureAt: number;
+}
 
 @Injectable()
 export class AdminService {
+  private readonly bruteForceByIp = new Map<string, BruteForceEntry>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
   ) {}
+
+  private assertNotBruteForceLocked(ipKey: string) {
+    const now = Date.now();
+    const entry = this.bruteForceByIp.get(ipKey);
+    if (!entry) return;
+    if (entry.lockedUntil > now) {
+      const waitSec = Math.ceil((entry.lockedUntil - now) / 1000);
+      throw new HttpException(
+        `Too many failed admin login attempts. Locked for ${waitSec} seconds.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (now - entry.lastFailureAt > 30 * 60 * 1000) {
+      this.bruteForceByIp.delete(ipKey);
+    }
+  }
+
+  private async recordAdminLoginFailure(ipAddress: string, reason: string, userId?: string) {
+    const now = Date.now();
+    const prev = this.bruteForceByIp.get(ipAddress) ?? {
+      failures: 0,
+      lockedUntil: 0,
+      lastFailureAt: now,
+    };
+    const failures = prev.failures + 1;
+    let lockedUntil = prev.lockedUntil;
+    if (failures >= 10) {
+      lockedUntil = now + 60 * 60 * 1000; // 60 minutes
+    } else if (failures >= 5) {
+      lockedUntil = now + 15 * 60 * 1000; // 15 minutes
+    }
+    this.bruteForceByIp.set(ipAddress, { failures, lockedUntil, lastFailureAt: now });
+
+    await this.prisma.securityEvent.create({
+      data: {
+        userId: userId ?? null,
+        eventType: lockedUntil > now ? 'ADMIN_LOGIN_LOCKED' : 'ADMIN_LOGIN_FAILED',
+        ipAddress,
+        detailsJson: { reason, failures, severity: lockedUntil > now ? 'HIGH' : 'MEDIUM' },
+      },
+    });
+  }
+
+  async getDedicatedAdminAuthStatus(cookieToken?: string) {
+    const cfg = await this.prisma.systemConfig.findUnique({
+      where: { key: ADMIN_CONFIG_KEY },
+    });
+    const cfgVal = cfg?.value
+      ? (JSON.parse(cfg.value) as { configured?: boolean; adminUserId?: string })
+      : null;
+    const configured = Boolean(cfgVal?.configured && cfgVal?.adminUserId);
+
+    let mfaRequired = false;
+    if (configured && cfgVal?.adminUserId) {
+      const adminRec = await this.prisma.user.findUnique({
+        where: { id: cfgVal.adminUserId },
+        select: { adminMfaEnabled: true },
+      });
+      mfaRequired = Boolean(adminRec?.adminMfaEnabled);
+    }
+
+    if (cookieToken) {
+      const payload = decryptAdminSessionCookie(cookieToken);
+      if (payload) {
+        const session = await this.prisma.userSession.findUnique({
+          where: { id: payload.sessionId },
+          select: {
+            id: true,
+            revokedAt: true,
+            expiresAt: true,
+            user: {
+              select: {
+                id: true,
+                email: true,
+                fullName: true,
+                platformRole: true,
+                adminRole: true,
+                adminMfaEnabled: true,
+                status: true,
+              },
+            },
+          },
+        });
+        if (
+          session &&
+          session.revokedAt === null &&
+          session.expiresAt > new Date() &&
+          session.user.status === 'ACTIVE' &&
+          session.user.platformRole === 'PLATFORM_ADMIN'
+        ) {
+          return {
+            configured,
+            username: 'MicKeY',
+            authenticated: true,
+            mfaRequired: session.user.adminMfaEnabled,
+            adminUser: {
+              id: session.user.id,
+              email: session.user.email,
+              fullName: session.user.fullName,
+              platformRole: session.user.platformRole,
+              adminRole: session.user.adminRole ?? 'SUPER_ADMIN',
+            },
+          };
+        }
+      }
+    }
+
+    return {
+      configured,
+      username: 'MicKeY',
+      authenticated: false,
+      mfaRequired,
+      adminUser: null,
+    };
+  }
+
+  async setupFirstTimeAdminPassword(
+    password: string,
+    confirmPassword: string,
+    ipAddress = 'unknown',
+    userAgent?: string,
+  ) {
+    const existing = await this.prisma.systemConfig.findUnique({
+      where: { key: ADMIN_CONFIG_KEY },
+    });
+    const existingVal = existing?.value
+      ? (JSON.parse(existing.value) as { configured?: boolean })
+      : null;
+    if (existingVal?.configured) {
+      throw new ForbiddenException('Admin password is already set. Please sign in.');
+    }
+
+    if (password !== confirmPassword) {
+      throw new BadRequestException('Passwords do not match');
+    }
+    if (
+      password.length < 8 ||
+      !/[A-Z]/.test(password) ||
+      !/[a-z]/.test(password) ||
+      !/[0-9]/.test(password) ||
+      !/[^A-Za-z0-9]/.test(password)
+    ) {
+      throw new BadRequestException(
+        'Password must be at least 8 characters and include uppercase, lowercase, number, and symbol.',
+      );
+    }
+
+    const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+    const adminEmail = 'mickey@admin.pymet.local';
+
+    let adminUser = await this.prisma.user.findUnique({ where: { email: adminEmail } });
+    if (!adminUser) {
+      adminUser = await this.prisma.user.create({
+        data: {
+          email: adminEmail,
+          fullName: 'MicKeY',
+          passwordHash,
+          platformRole: 'PLATFORM_ADMIN',
+          adminRole: 'SUPER_ADMIN',
+          status: 'ACTIVE',
+          preferredLanguage: 'EN',
+          emailVerifiedAt: new Date(),
+          lastReauthAt: new Date(),
+          lastLoginAt: new Date(),
+        },
+      });
+    } else {
+      adminUser = await this.prisma.user.update({
+        where: { id: adminUser.id },
+        data: {
+          fullName: 'MicKeY',
+          passwordHash,
+          platformRole: 'PLATFORM_ADMIN',
+          adminRole: 'SUPER_ADMIN',
+          status: 'ACTIVE',
+          lastReauthAt: new Date(),
+          lastLoginAt: new Date(),
+        },
+      });
+    }
+
+    await this.prisma.systemConfig.upsert({
+      where: { key: ADMIN_CONFIG_KEY },
+      create: {
+        key: ADMIN_CONFIG_KEY,
+        value: JSON.stringify({ configured: true, username: 'MicKeY', adminUserId: adminUser.id }),
+      },
+      update: {
+        value: JSON.stringify({ configured: true, username: 'MicKeY', adminUserId: adminUser.id }),
+      },
+    });
+
+    const session = await this.prisma.userSession.create({
+      data: {
+        userId: adminUser.id,
+        refreshTokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
+        deviceName: 'Admin Control Center',
+        userAgent: userAgent?.slice(0, 500) ?? null,
+        ipAddress,
+        expiresAt: new Date(Date.now() + ADMIN_SESSION_TTL_MS),
+      },
+    });
+
+    await this.prisma.platformAuditLog.create({
+      data: {
+        actorId: adminUser.id,
+        action: 'ADMIN_FIRST_TIME_PASSWORD_SET',
+        targetType: 'USER',
+        targetId: adminUser.id,
+        ipAddress,
+      },
+    });
+
+    const cookieToken = encryptAdminSessionCookie({
+      userId: adminUser.id,
+      sessionId: session.id,
+      exp: Date.now() + ADMIN_SESSION_TTL_MS,
+    });
+
+    return {
+      cookieToken,
+      adminUser: {
+        id: adminUser.id,
+        email: adminUser.email,
+        fullName: adminUser.fullName,
+        platformRole: adminUser.platformRole,
+        adminRole: adminUser.adminRole ?? 'SUPER_ADMIN',
+      },
+    };
+  }
+
+  async loginDedicatedAdmin(
+    password: string,
+    totpCode: string | undefined,
+    ipAddress = 'unknown',
+    userAgent?: string,
+  ) {
+    this.assertNotBruteForceLocked(ipAddress);
+
+    const cfg = await this.prisma.systemConfig.findUnique({
+      where: { key: ADMIN_CONFIG_KEY },
+    });
+    const cfgVal = cfg?.value
+      ? (JSON.parse(cfg.value) as { configured?: boolean; adminUserId?: string })
+      : null;
+    if (!cfgVal?.configured || !cfgVal?.adminUserId) {
+      throw new BadRequestException('First-time admin password setup is required');
+    }
+
+    const adminUser = await this.prisma.user.findUnique({
+      where: { id: cfgVal.adminUserId },
+    });
+    if (!adminUser || adminUser.status !== 'ACTIVE' || adminUser.platformRole !== 'PLATFORM_ADMIN') {
+      await this.recordAdminLoginFailure(ipAddress, 'Admin account inactive');
+      throw new UnauthorizedException('Invalid admin credentials');
+    }
+
+    const ok = await argon2.verify(adminUser.passwordHash, password);
+    if (!ok) {
+      await this.recordAdminLoginFailure(ipAddress, 'Invalid password', adminUser.id);
+      throw new UnauthorizedException('Invalid password for MicKeY');
+    }
+
+    if (adminUser.adminMfaEnabled) {
+      if (!totpCode || !adminUser.adminMfaSecret || !verifyTotp(adminUser.adminMfaSecret, totpCode)) {
+        await this.recordAdminLoginFailure(ipAddress, 'Invalid TOTP MFA code', adminUser.id);
+        throw new UnauthorizedException('Valid 6-digit TOTP MFA code required');
+      }
+    }
+
+    this.bruteForceByIp.delete(ipAddress);
+
+    await this.prisma.user.update({
+      where: { id: adminUser.id },
+      data: { lastLoginAt: new Date(), lastReauthAt: new Date() },
+    });
+
+    const session = await this.prisma.userSession.create({
+      data: {
+        userId: adminUser.id,
+        refreshTokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
+        deviceName: 'Admin Control Center',
+        userAgent: userAgent?.slice(0, 500) ?? null,
+        ipAddress,
+        expiresAt: new Date(Date.now() + ADMIN_SESSION_TTL_MS),
+      },
+    });
+
+    await this.prisma.platformAuditLog.create({
+      data: {
+        actorId: adminUser.id,
+        action: 'ADMIN_COOKIE_LOGIN_SUCCESS',
+        targetType: 'USER',
+        targetId: adminUser.id,
+        ipAddress,
+      },
+    });
+
+    const cookieToken = encryptAdminSessionCookie({
+      userId: adminUser.id,
+      sessionId: session.id,
+      exp: Date.now() + ADMIN_SESSION_TTL_MS,
+    });
+
+    return {
+      cookieToken,
+      adminUser: {
+        id: adminUser.id,
+        email: adminUser.email,
+        fullName: adminUser.fullName,
+        platformRole: adminUser.platformRole,
+        adminRole: adminUser.adminRole ?? 'SUPER_ADMIN',
+      },
+    };
+  }
+
+  async logoutDedicatedAdmin(cookieToken?: string) {
+    const payload = decryptAdminSessionCookie(cookieToken);
+    if (payload?.sessionId) {
+      await this.prisma.userSession
+        .updateMany({
+          where: { id: payload.sessionId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        })
+        .catch(() => {});
+    }
+    return { loggedOut: true };
+  }
 
   private async assertRecentReauth(userId: string) {
     const user = await this.prisma.user.findUnique({

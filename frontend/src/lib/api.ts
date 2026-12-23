@@ -59,19 +59,20 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers.set('Authorization', `Bearer ${tokens.accessToken}`);
   }
 
-  let res = await fetch(`/api/v1${path}`, { ...init, headers });
+  let res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'include' });
 
   if (res.status === 401 && tokens?.refreshToken && !path.startsWith('/auth/refresh')) {
     const refreshRes = await fetch('/api/v1/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ refreshToken: tokens.refreshToken }),
     });
     if (refreshRes.ok) {
       const next = (await refreshRes.json()) as SessionTokens;
       setStoredTokens({ accessToken: next.accessToken, refreshToken: next.refreshToken });
       headers.set('Authorization', `Bearer ${next.accessToken}`);
-      res = await fetch(`/api/v1${path}`, { ...init, headers });
+      res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'include' });
     } else {
       setStoredTokens(null);
     }

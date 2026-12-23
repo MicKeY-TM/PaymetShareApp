@@ -1,5 +1,11 @@
 import { AdminRole } from '@prisma/client';
-import { createHmac, randomBytes } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+} from 'node:crypto';
 
 export type AdminPermission =
   | 'users.read'
@@ -129,4 +135,54 @@ export function verifyTotp(secret: string, code: string, windowSteps = 1): boole
     if (otp === code.trim()) return true;
   }
   return false;
+}
+
+// AES-256-GCM encrypted HttpOnly admin session cookie helpers
+export const ADMIN_COOKIE_NAME = 'pymet_admin_session';
+
+export interface AdminCookiePayload {
+  userId: string;
+  sessionId: string;
+  exp: number;
+}
+
+function getAdminCookieKey(): Buffer {
+  const secret =
+    process.env.ADMIN_COOKIE_SECRET ||
+    process.env.JWT_ACCESS_SECRET ||
+    'pymet-dev-fallback-admin-cookie-secret';
+  return createHash('sha256').update(secret).digest();
+}
+
+export function encryptAdminSessionCookie(payload: AdminCookiePayload): string {
+  const key = getAdminCookieKey();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${authTag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+export function decryptAdminSessionCookie(token: string | undefined): AdminCookiePayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const [ivB64, tagB64, dataB64] = parts;
+    const iv = Buffer.from(ivB64, 'base64url');
+    const authTag = Buffer.from(tagB64, 'base64url');
+    const ciphertext = Buffer.from(dataB64, 'base64url');
+    if (iv.length !== 12 || authTag.length !== 16) return null;
+    const decipher = createDecipheriv('aes-256-gcm', getAdminCookieKey(), iv);
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted) as AdminCookiePayload;
+    if (!parsed.userId || !parsed.sessionId || !parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }

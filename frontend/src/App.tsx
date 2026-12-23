@@ -256,6 +256,28 @@ export function App() {
     else navigate(`/${tab}`);
   }
 
+  if (route.tab === 'secret-admin') {
+    return (
+      <div className="min-h-screen bg-slate-50 p-3 sm:p-6 dark:bg-slate-950">
+        <div className="mx-auto max-w-7xl">
+          <EnterpriseAdminView
+            user={user}
+            section={route.adminSection ?? 'dashboard'}
+            onNavigateSection={(sec) => navigate(`/admin/${sec}`)}
+            onUnlocked={() => {
+              if (user) {
+                void apiFetch<UserProfile>('/auth/me')
+                  .then((profile) => setUser(profile))
+                  .catch(() => {});
+              }
+            }}
+            onExit={() => navigate('/')}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (booting) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600 dark:bg-slate-950 dark:text-slate-300">
@@ -288,7 +310,7 @@ export function App() {
 
   return (
     <AppShell
-      activeTab={route.tab === 'secret-admin' ? 'home' : route.tab}
+      activeTab={route.tab}
       onSelectTab={handleSelectTab}
       language={language}
       onChangeLanguage={setLanguage}
@@ -341,18 +363,6 @@ export function App() {
               {t(language, 'syncNow')}
             </Button>
           </div>
-        ) : null}
-
-        {route.tab === 'secret-admin' ? (
-          <EnterpriseAdminView
-            user={user}
-            section={route.adminSection ?? 'dashboard'}
-            onNavigateSection={(sec) => navigate(`/admin/${sec}`)}
-            onUnlocked={() => {
-              void apiFetch<UserProfile>('/auth/me').then((profile) => setUser(profile));
-            }}
-            onExit={() => navigate('/')}
-          />
         ) : null}
 
         {route.tab === 'home' ? (

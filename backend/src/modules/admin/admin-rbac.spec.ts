@@ -4,6 +4,8 @@ import { createHmac } from 'node:crypto';
 import { AdminPermissionGuard } from './admin-permission.guard';
 import {
   ADMIN_ROLE_PERMISSIONS,
+  decryptAdminSessionCookie,
+  encryptAdminSessionCookie,
   generateBase32Secret,
   hasAdminPermission,
   verifyTotp,
@@ -117,5 +119,30 @@ describe('Admin RBAC & TOTP', () => {
         guard.canActivate(mockContext({ userId: 'a1', platformRole: 'PLATFORM_ADMIN' })),
       ).resolves.toBe(true);
     });
+  });
+
+  it('encrypts and decrypts AES-256-GCM admin session cookies and rejects tampering or expiry', () => {
+    const token = encryptAdminSessionCookie({
+      userId: 'u-mickey',
+      sessionId: 'sess-123',
+      exp: Date.now() + 60_000,
+    });
+    expect(token.split('.')).toHaveLength(3);
+
+    const decoded = decryptAdminSessionCookie(token);
+    expect(decoded?.userId).toBe('u-mickey');
+    expect(decoded?.sessionId).toBe('sess-123');
+
+    // Tampered token must fail GCM authTag verification
+    const tampered = `${token.slice(0, -4)}AAAA`;
+    expect(decryptAdminSessionCookie(tampered)).toBeNull();
+
+    // Expired token must be rejected
+    const expired = encryptAdminSessionCookie({
+      userId: 'u-mickey',
+      sessionId: 'sess-123',
+      exp: Date.now() - 1000,
+    });
+    expect(decryptAdminSessionCookie(expired)).toBeNull();
   });
 });

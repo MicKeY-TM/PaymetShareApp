@@ -9,12 +9,15 @@ import {
   Cpu,
   Database,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   FolderKanban,
   HardDrive,
   KeyRound,
   LayoutDashboard,
   Lock,
+  LogOut,
   Mail,
   Menu,
   RefreshCw,
@@ -290,14 +293,32 @@ export function EnterpriseAdminView({
   onUnlocked,
   onExit,
 }: {
-  user: UserProfile;
+  user?: UserProfile | null;
   section: AdminSection;
   onNavigateSection: (s: AdminSection) => void;
   onUnlocked: () => void;
   onExit: () => void;
 }) {
-  const [passcode, setPasscode] = useState('');
-  const [unlockErr, setUnlockErr] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<{
+    loading: boolean;
+    configured: boolean;
+    username: string;
+    authenticated: boolean;
+    mfaRequired: boolean;
+  }>({
+    loading: true,
+    configured: true,
+    username: 'MicKeY',
+    authenticated: false,
+    mfaRequired: false,
+  });
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [adminTotp, setAdminTotp] = useState('');
+  const [showAdminPw, setShowAdminPw] = useState(false);
+  const [authErr, setAuthErr] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -339,10 +360,28 @@ export function EnterpriseAdminView({
   const [smtpUser, setSmtpUser] = useState('');
   const [smtpPass, setSmtpPass] = useState('');
   const [smtpFrom, setSmtpFrom] = useState('');
-  const [testEmail, setTestEmail] = useState(user.email ?? '');
+  const [testEmail, setTestEmail] = useState(user?.email ?? '');
   const [emailLogs, setEmailLogs] = useState<EmailLogRow[]>([]);
 
-  const isAdmin = user.platformRole === 'PLATFORM_ADMIN';
+  const isAdmin = authStatus.authenticated || user?.platformRole === 'PLATFORM_ADMIN';
+
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const res = await apiFetch<{
+        configured: boolean;
+        username: string;
+        authenticated: boolean;
+        mfaRequired: boolean;
+      }>('/admin/auth/status');
+      setAuthStatus({ loading: false, ...res });
+    } catch {
+      setAuthStatus((prev) => ({ ...prev, loading: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAuthStatus();
+  }, [refreshAuthStatus]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -419,18 +458,55 @@ export function EnterpriseAdminView({
     void loadSectionData();
   }, [loadSectionData]);
 
-  async function handleUnlock(e: FormEvent) {
+  async function handleAdminSetup(e: FormEvent) {
     e.preventDefault();
-    setUnlockErr(null);
+    setAuthErr(null);
+    setAuthSubmitting(true);
     try {
-      await apiFetch('/admin/unlock', {
+      await apiFetch('/admin/auth/setup', {
         method: 'POST',
-        body: JSON.stringify({ passcode }),
+        body: JSON.stringify({
+          password: adminPassword,
+          confirmPassword: adminConfirmPassword,
+        }),
       });
+      setAdminPassword('');
+      setAdminConfirmPassword('');
+      await refreshAuthStatus();
       onUnlocked();
     } catch (err) {
-      setUnlockErr(err instanceof Error ? err.message : 'Invalid admin passcode');
+      setAuthErr(err instanceof Error ? err.message : 'Failed to configure admin password');
+    } finally {
+      setAuthSubmitting(false);
     }
+  }
+
+  async function handleAdminLogin(e: FormEvent) {
+    e.preventDefault();
+    setAuthErr(null);
+    setAuthSubmitting(true);
+    try {
+      await apiFetch('/admin/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          password: adminPassword,
+          totpCode: adminTotp || undefined,
+        }),
+      });
+      setAdminPassword('');
+      setAdminTotp('');
+      await refreshAuthStatus();
+      onUnlocked();
+    } catch (err) {
+      setAuthErr(err instanceof Error ? err.message : 'Invalid password');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  async function handleAdminLogout() {
+    await apiFetch('/admin/auth/logout', { method: 'POST' }).catch(() => {});
+    setAuthStatus((prev) => ({ ...prev, authenticated: false }));
   }
 
   async function handleReauth(e: FormEvent) {
@@ -475,39 +551,101 @@ export function EnterpriseAdminView({
     }
   }
 
-  if (!isAdmin) {
+  if (authStatus.loading && !isAdmin) {
     return (
-      <div className="mx-auto max-w-md py-10">
-        <Card className="p-6 shadow-md">
-          <div className="mb-4 flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-600 text-white">
-              <Shield className="h-5 w-5" />
+      <div className="flex min-h-[70vh] items-center justify-center text-sm text-slate-500">
+        Verifying encrypted admin session...
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    const isSetup = !authStatus.configured;
+    return (
+      <div className="mx-auto flex min-h-[80vh] max-w-md items-center justify-center py-8">
+        <Card className="w-full p-6 shadow-lg">
+          <div className="mb-5 flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-600 text-white shadow-sm">
+              <Shield className="h-6 w-6" />
             </div>
             <div>
               <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                PymetSharing Super Admin
+                {isSetup ? 'First-Time Admin Setup' : 'Super Admin Control Center'}
               </h1>
               <p className="text-xs text-slate-500">
-                Enterprise Control Center · Authenticated Session Required
+                Encrypted HttpOnly Cookie · Anti-Brute-Force Protected
               </p>
             </div>
           </div>
-          <form onSubmit={handleUnlock} className="space-y-4">
-            <input
-              type="password"
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="Enter Super Admin unlock passcode"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
-              required
-            />
-            {unlockErr ? <p className="text-xs text-danger-600">{unlockErr}</p> : null}
+
+          <div className="mb-4 flex items-center justify-between rounded-xl border border-blue-200 bg-brand-50 px-3.5 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+            <span className="text-slate-600 dark:text-slate-300">Default Admin Account</span>
+            <span className="font-mono font-bold text-brand-700 dark:text-brand-300">
+              {authStatus.username || 'MicKeY'}
+            </span>
+          </div>
+
+          <form onSubmit={isSetup ? handleAdminSetup : handleAdminLogin} className="space-y-4">
+            <div className="relative">
+              <input
+                type={showAdminPw ? 'text' : 'password'}
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
+                placeholder={isSetup ? 'Create strong Super Admin password' : 'Enter MicKeY password'}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 pr-10 text-sm dark:border-slate-700 dark:bg-slate-800"
+                required
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={() => setShowAdminPw((s) => !s)}
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                aria-label="Toggle password visibility"
+              >
+                {showAdminPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+
+            {isSetup ? (
+              <>
+                <input
+                  type={showAdminPw ? 'text' : 'password'}
+                  value={adminConfirmPassword}
+                  onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                  placeholder="Confirm Super Admin password"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+                  required
+                />
+                <p className="text-[11px] text-slate-500">
+                  Minimum 8 chars with uppercase, lowercase, number, and symbol.
+                </p>
+              </>
+            ) : authStatus.mfaRequired ? (
+              <input
+                value={adminTotp}
+                onChange={(e) => setAdminTotp(e.target.value)}
+                placeholder="6-digit TOTP Authenticator code"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800"
+                required
+              />
+            ) : null}
+
+            {authErr ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {authErr}
+              </div>
+            ) : null}
+
             <div className="flex gap-2">
-              <Button type="submit" className="flex-1">
-                Unlock Control Center
+              <Button type="submit" className="flex-1" disabled={authSubmitting}>
+                {authSubmitting
+                  ? 'Verifying...'
+                  : isSetup
+                    ? 'Set Password & Open Admin'
+                    : 'Sign In as MicKeY'}
               </Button>
               <Button type="button" variant="secondary" onClick={onExit}>
-                Back
+                App
               </Button>
             </div>
           </form>
@@ -612,6 +750,9 @@ export function EnterpriseAdminView({
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void loadSectionData()}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void handleAdminLogout()}>
+            <LogOut className="mr-1 h-3.5 w-3.5" /> Lock
           </Button>
         </div>
       </div>
