@@ -16,6 +16,14 @@ enum PlatformRole {
   PLATFORM_ADMIN
 }
 
+enum AdminRole {
+  SUPER_ADMIN
+  SYSTEM_ADMIN
+  SUPPORT_ADMIN
+  FINANCE_AUDITOR
+  MODERATOR
+}
+
 enum UserStatus {
   ACTIVE
   SUSPENDED
@@ -135,6 +143,10 @@ model User {
   avatarUrl           String?      @db.VarChar(512)
   passwordHash        String       @db.VarChar(255)
   platformRole        PlatformRole @default(USER)
+  adminRole           AdminRole?
+  adminMfaEnabled     Boolean      @default(false)
+  adminMfaSecret      String?      @db.VarChar(128)
+  lastReauthAt        DateTime?
   status              UserStatus   @default(PENDING_VERIFICATION)
   emailVerifiedAt     DateTime?
   mobileVerifiedAt    DateTime?
@@ -649,4 +661,56 @@ model SystemConfig {
   value     String   @db.Text
   isSecret  Boolean  @default(false)
   updatedAt DateTime @updatedAt
+}
+
+model EmailDeliveryLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  toEmail      String   @db.VarChar(255)
+  subject      String   @db.VarChar(255)
+  template     String   @db.VarChar(64)
+  status       String   @db.VarChar(32) // SENT, FAILED, QUEUED
+  errorMessage String?  @db.VarChar(500)
+  attempts     Int      @default(1)
+  createdAt    DateTime @default(now())
+
+  @@index([status, createdAt])
+}
+
+model BackupRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  filename       String   @db.VarChar(255)
+  sizeBytes      Int      @default(0)
+  sha256Checksum String?  @db.VarChar(64)
+  status         String   @db.VarChar(32) // COMPLETED, VERIFIED, FAILED
+  location       String   @db.VarChar(255)
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model SecurityEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String?  @db.Uuid
+  eventType   String   @db.VarChar(64)
+  ipAddress   String?  @db.VarChar(64)
+  userAgent   String?  @db.VarChar(512)
+  detailsJson Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([eventType, createdAt])
+  @@index([userId, createdAt])
+}
+
+model SystemAnnouncement {
+  id          String   @id @default(uuid()) @db.Uuid
+  titleEn     String   @db.VarChar(160)
+  titleBn     String   @db.VarChar(160)
+  bodyEn      String   @db.VarChar(1000)
+  bodyBn      String   @db.VarChar(1000)
+  isActive    Boolean  @default(true)
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+
+  @@index([isActive, createdAt])
 }

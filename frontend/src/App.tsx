@@ -5,7 +5,7 @@ import { Badge } from './components/ui/Badge';
 import { Button } from './components/ui/Button';
 import { Card } from './components/ui/Card';
 import { AuthView, type UserProfile } from './features/auth/AuthView';
-import { SecretAdminView } from './features/admin/SecretAdminView';
+import { EnterpriseAdminView, type AdminSection } from './features/admin/EnterpriseAdminView';
 import { DashboardView } from './features/dashboard/DashboardView';
 import { GroupsListView } from './features/groups/GroupsListView';
 import { GroupWorkspaceView } from './features/groups/GroupWorkspaceView';
@@ -36,11 +36,41 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+const ADMIN_SECTIONS = new Set<AdminSection>([
+  'dashboard',
+  'users',
+  'groups',
+  'invitations',
+  'analytics',
+  'monitoring',
+  'database',
+  'email-settings',
+  'security',
+  'notifications',
+  'audit-logs',
+  'backups',
+  'financial-monitoring',
+  'settings',
+  'system',
+]);
+
 function parseRoute(pathname: string): {
   tab: NavTab | 'secret-admin';
   groupId: string | null;
+  adminSection?: AdminSection;
 } {
-  if (pathname === '/moni-mickey-krishna-admin') return { tab: 'secret-admin', groupId: null };
+  if (pathname === '/moni-mickey-krishna-admin' || pathname === '/admin' || pathname === '/admin/') {
+    return { tab: 'secret-admin', groupId: null, adminSection: 'dashboard' };
+  }
+  const adminMatch = pathname.match(/^\/admin\/([^/]+)$/);
+  if (adminMatch) {
+    const sec = adminMatch[1] as AdminSection;
+    return {
+      tab: 'secret-admin',
+      groupId: null,
+      adminSection: ADMIN_SECTIONS.has(sec) ? sec : 'dashboard',
+    };
+  }
   const match = pathname.match(/^\/groups\/([^/]+)$/);
   if (match) return { tab: 'groups', groupId: match[1] };
   if (pathname === '/personal') return { tab: 'personal', groupId: null };
@@ -314,11 +344,14 @@ export function App() {
         ) : null}
 
         {route.tab === 'secret-admin' ? (
-          <SecretAdminView
+          <EnterpriseAdminView
             user={user}
+            section={route.adminSection ?? 'dashboard'}
+            onNavigateSection={(sec) => navigate(`/admin/${sec}`)}
             onUnlocked={() => {
               void apiFetch<UserProfile>('/auth/me').then((profile) => setUser(profile));
             }}
+            onExit={() => navigate('/')}
           />
         ) : null}
 
