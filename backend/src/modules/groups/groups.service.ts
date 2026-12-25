@@ -527,15 +527,39 @@ export class GroupsService {
 
     this.realtime?.emitToGroup(groupId, 'chat:message', msg);
 
-    // Notify other active group members for mobile/browser notifications
-    const otherMembers = await this.prisma.groupMember.findMany({
-      where: { groupId, status: 'ACTIVE', userId: { not: userId } },
-      select: { userId: true },
-    });
+    // Notify other active group members for mobile/browser notifications & notification slide
+    const [groupRow, otherMembers] = await Promise.all([
+      this.prisma.group.findUnique({ where: { id: groupId }, select: { name: true } }),
+      this.prisma.groupMember.findMany({
+        where: { groupId, status: 'ACTIVE', userId: { not: userId } },
+        select: { userId: true },
+      }),
+    ]);
+
+    if (otherMembers.length > 0) {
+      await this.prisma.notification.createMany({
+        data: otherMembers.map((m) => ({
+          userId: m.userId,
+          groupId,
+          type: 'GROUP_MEMBER_JOINED',
+          titleKey: 'notification.chat_message.title',
+          bodyKey: 'notification.chat_message.body',
+          paramsJson: {
+            kind: 'CHAT_MESSAGE',
+            groupId,
+            groupName: groupRow?.name ?? 'Group',
+            senderName: msg.sender.fullName,
+            preview: trimmed.slice(0, 100),
+          },
+        })),
+      });
+    }
+
     for (const m of otherMembers) {
       this.realtime?.emitToUser(m.userId, 'notification', {
         type: 'CHAT_MESSAGE',
         groupId,
+        groupName: groupRow?.name ?? 'Group',
         senderName: msg.sender.fullName,
         preview: trimmed.slice(0, 80),
       });
@@ -566,9 +590,16 @@ export class GroupsService {
 
     const activityActionFilter: string[] | undefined =
       filter === 'expenses'
-        ? ['EXPENSE_CREATED', 'EXPENSE_UPDATED', 'EXPENSE_REVERSED']
+        ? ['EXPENSE_CREATED', 'EXPENSE_UPDATED', 'EXPENSE_REVERSED', 'EXPENSE_DELETED', 'EXPENSE_REPORTED']
         : filter === 'settlements'
-          ? ['PAYMENT_REQUESTED', 'PAYMENT_MARKED_PAID', 'PAYMENT_APPROVED', 'PAYMENT_REJECTED']
+          ? [
+              'PAYMENT_REQUESTED',
+              'PAYMENT_MARKED_PAID',
+              'PAYMENT_APPROVED',
+              'PAYMENT_REJECTED',
+              'PAYMENT_CANCELLED',
+              'SETTLEMENT_REPORTED',
+            ]
           : filter === 'members'
             ? [
                 'GROUP_CREATED',
@@ -604,13 +635,15 @@ export class GroupsService {
     ]);
 
     const formatLegacySummary = (text: string) =>
-      text.replace(/(\d+)\s+(INR|BDT|USD|EUR|GBP|AED|SAR|SGD|CAD|AUD)\b/g, (_m, num: string, cur: string) => {
-        if (num.includes('.')) return `${num} ${cur}`;
-        const n = BigInt(num);
-        const whole = n / 100n;
-        const frac = (n % 100n).toString().padStart(2, '0');
-        return `${whole.toString()}.${frac} ${cur}`;
-      });
+      text.replace(
+        /(?<![\d.])(\d+)(?!\.\d)\s+(INR|BDT|USD|EUR|GBP|AED|SAR|SGD|CAD|AUD)\b/g,
+        (_m, num: string, cur: string) => {
+          const n = BigInt(num);
+          const whole = n / 100n;
+          const frac = (n % 100n).toString().padStart(2, '0');
+          return `${whole.toString()}.${frac} ${cur}`;
+        },
+      );
 
     const timeline = [
       ...activities.map((a) => ({

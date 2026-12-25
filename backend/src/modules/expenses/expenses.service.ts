@@ -340,10 +340,46 @@ export class ExpensesService {
         },
       });
 
+      const formattedAmt = formatMinorAmount(amountMinor, currencyCode, group.minorUnitDigits);
+      const notifyUserIds = Array.from(
+        new Set([
+          ...dto.payers.map((p) => p.userId),
+          ...computedSplits.filter((s) => s.owedAmountMinor > 0n).map((s) => s.userId),
+        ]),
+      ).filter((uid) => uid !== actorId);
+
+      if (!dto.isPersonalOnly && notifyUserIds.length > 0) {
+        await tx.notification.createMany({
+          data: notifyUserIds.map((uid) => ({
+            userId: uid,
+            groupId: dto.groupId,
+            type: 'EXPENSE_CREATED',
+            titleKey: 'notification.expense_created.title',
+            bodyKey: 'notification.expense_created.body',
+            paramsJson: {
+              expenseId: expense.id,
+              groupId: dto.groupId,
+              title: expense.title,
+              amountFormatted: formattedAmt,
+            },
+          })),
+        });
+      }
+
       this.realtime?.emitToGroup(dto.groupId, 'group:updated', {
         eventType: 'EXPENSE_CREATED',
         expenseId: expense.id,
       });
+
+      if (!dto.isPersonalOnly) {
+        for (const uid of notifyUserIds) {
+          this.realtime?.emitToUser(uid, 'notification', {
+            type: 'EXPENSE_CREATED',
+            groupId: dto.groupId,
+            preview: `New expense "${expense.title}" (${formattedAmt})`,
+          });
+        }
+      }
 
       return this.serializeExpense(expense);
     });
@@ -589,15 +625,50 @@ export class ExpensesService {
         },
       });
 
-      return expense;
+      const formattedAmt = formatMinorAmount(amountMinor, existing.currencyCode, existing.minorUnitDigits);
+      const notifyUserIds = Array.from(
+        new Set([
+          ...dto.payers.map((p) => p.userId),
+          ...computedSplits.filter((s) => s.owedAmountMinor > 0n).map((s) => s.userId),
+        ]),
+      ).filter((uid) => uid !== actorId);
+
+      if (!isPersonalOnly && notifyUserIds.length > 0) {
+        await tx.notification.createMany({
+          data: notifyUserIds.map((uid) => ({
+            userId: uid,
+            groupId: existing.groupId,
+            type: 'EXPENSE_UPDATED',
+            titleKey: 'notification.expense_updated.title',
+            bodyKey: 'notification.expense_updated.body',
+            paramsJson: {
+              expenseId: expense.id,
+              groupId: existing.groupId,
+              title: expense.title,
+              amountFormatted: formattedAmt,
+            },
+          })),
+        });
+      }
+
+      return { expense, notifyUserIds, formattedAmt };
     });
 
     this.realtime?.emitToGroup(existing.groupId, 'group:updated', {
       eventType: 'EXPENSE_UPDATED',
-      expenseId: updated.id,
+      expenseId: updated.expense.id,
     });
+    if (!isPersonalOnly) {
+      for (const uid of updated.notifyUserIds) {
+        this.realtime?.emitToUser(uid, 'notification', {
+          type: 'EXPENSE_UPDATED',
+          groupId: existing.groupId,
+          preview: `Updated expense "${updated.expense.title}" (${updated.formattedAmt})`,
+        });
+      }
+    }
 
-    return this.serializeExpense(updated);
+    return this.serializeExpense(updated.expense);
   }
 
   async reportExpense(expenseId: string, actorId: string, dto: ReportExpenseDto) {

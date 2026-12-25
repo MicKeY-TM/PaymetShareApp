@@ -3,6 +3,19 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GroupsService } from '../groups/groups.service';
+import { computeMinCashFlowSettlements } from '../ledger/ledger.service';
+
+function formatIstDateTime(d: Date): string {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(d);
+}
 
 export interface ReportRow {
   date: string;
@@ -114,8 +127,11 @@ export class ReportsService {
     const [expenses, entries, settlements] = await Promise.all([
       this.prisma.expense.findMany({
         where: { groupId, isPersonalOnly: false, status: 'POSTED' },
-        include: { payers: { include: { user: { select: { fullName: true } } } } },
-        orderBy: { expenseDate: 'asc' },
+        include: {
+          payers: { include: { user: { select: { id: true, fullName: true } } } },
+          splits: { include: { user: { select: { id: true, fullName: true } } } },
+        },
+        orderBy: [{ expenseDate: 'asc' }, { createdAt: 'asc' }],
       }),
       this.prisma.ledgerEntry.findMany({
         where: { groupId, currencyCode: group.currencyCode },
@@ -123,8 +139,8 @@ export class ReportsService {
       this.prisma.settlement.findMany({
         where: { groupId, status: 'APPROVED' },
         include: {
-          debtor: { select: { fullName: true } },
-          creditor: { select: { fullName: true } },
+          debtor: { select: { id: true, fullName: true } },
+          creditor: { select: { id: true, fullName: true } },
         },
         orderBy: { resolvedAt: 'asc' },
       }),
@@ -140,10 +156,11 @@ export class ReportsService {
 
     const memberStats = new Map<
       string,
-      { name: string; paid: bigint; share: bigint; settledOut: bigint; settledIn: bigint; net: bigint }
+      { userId: string; name: string; paid: bigint; share: bigint; settledOut: bigint; settledIn: bigint; net: bigint }
     >();
     for (const m of group.members) {
       memberStats.set(m.userId, {
+        userId: m.userId,
         name: m.user.fullName,
         paid: 0n,
         share: 0n,
@@ -158,17 +175,119 @@ export class ReportsService {
       st.net += e.amountMinor;
       if (e.entryType === 'EXPENSE_PAID') st.paid += e.amountMinor;
       else if (e.entryType === 'EXPENSE_SHARE') st.share += -e.amountMinor;
-      else if (e.entryType === 'SETTLEMENT_APPROVED') {
+      else if (e.entryType === 'EXPENSE_REVERSAL') {
+        if (e.amountMinor < 0n) st.paid += e.amountMinor;
+        else st.share -= e.amountMinor;
+      } else if (e.entryType === 'SETTLEMENT_APPROVED') {
         if (e.amountMinor > 0n) st.settledOut += e.amountMinor;
         else st.settledIn += -e.amountMinor;
       }
     }
 
+    const memberList = Array.from(memberStats.values());
+    const runningMap = new Map<string, bigint>(memberList.map((m) => [m.userId, 0n]));
+
+    type RawPassbookEvent = {
+      sortTime: number;
+      dateTimeIst: string;
+      expenseDate: string;
+      voucherNo: string;
+      entryType: 'Expense' | 'Settlement';
+      title: string;
+      category: string;
+      splitMethod: string;
+      paidByDetail: string;
+      splitDetail: string;
+      amountMinor: bigint;
+      deltas: Map<string, bigint>;
+    };
+
+    const rawEvents: RawPassbookEvent[] = [
+      ...expenses.map((ex, idx) => {
+        const deltas = new Map<string, bigint>();
+        for (const p of ex.payers) {
+          deltas.set(p.userId, (deltas.get(p.userId) ?? 0n) + p.paidAmountMinor);
+        }
+        for (const sp of ex.splits) {
+          deltas.set(sp.userId, (deltas.get(sp.userId) ?? 0n) - sp.owedAmountMinor);
+        }
+        return {
+          sortTime: ex.expenseDate.getTime(),
+          dateTimeIst: formatIstDateTime(ex.createdAt),
+          expenseDate: ex.expenseDate.toISOString().slice(0, 10),
+          voucherNo: `VCH-${String(idx + 1).padStart(3, '0')}`,
+          entryType: 'Expense' as const,
+          title: ex.title,
+          category: ex.category,
+          splitMethod: ex.splitMethod,
+          paidByDetail: ex.payers.map((p) => `${p.user.fullName}: ${formatAmt(p.paidAmountMinor)}`).join(', '),
+          splitDetail: ex.splits.map((sp) => `${sp.user.fullName}: ${formatAmt(sp.owedAmountMinor)}`).join(', '),
+          amountMinor: ex.amountMinor,
+          deltas,
+        };
+      }),
+      ...settlements.map((s, idx) => {
+        const deltas = new Map<string, bigint>();
+        deltas.set(s.debtorId, s.amountMinor);
+        deltas.set(s.creditorId, -s.amountMinor);
+        const dt = s.resolvedAt ?? s.createdAt;
+        return {
+          sortTime: dt.getTime(),
+          dateTimeIst: formatIstDateTime(dt),
+          expenseDate: dt.toISOString().slice(0, 10),
+          voucherNo: `STL-${String(idx + 1).padStart(3, '0')}`,
+          entryType: 'Settlement' as const,
+          title: `${s.debtor.fullName} paid ${s.creditor.fullName}`,
+          category: s.paymentMethod ?? 'Transfer',
+          splitMethod: 'SETTLEMENT',
+          paidByDetail: `${s.debtor.fullName}: ${formatAmt(s.amountMinor)}`,
+          splitDetail: `Received by ${s.creditor.fullName}: ${formatAmt(s.amountMinor)}`,
+          amountMinor: s.amountMinor,
+          deltas,
+        };
+      }),
+    ].sort((a, b) => a.sortTime - b.sortTime);
+
+    const passbookRows = rawEvents.map((ev) => {
+      const memberCells = memberList.map((m) => {
+        const delta = ev.deltas.get(m.userId) ?? 0n;
+        const nextRunning = (runningMap.get(m.userId) ?? 0n) + delta;
+        runningMap.set(m.userId, nextRunning);
+        return {
+          member: m.name,
+          delta: formatAmt(delta),
+          runningBalance: formatAmt(nextRunning),
+        };
+      });
+      return {
+        dateTimeIst: ev.dateTimeIst,
+        expenseDate: ev.expenseDate,
+        voucherNo: ev.voucherNo,
+        entryType: ev.entryType,
+        title: ev.title,
+        category: ev.category,
+        splitMethod: ev.splitMethod,
+        paidByDetail: ev.paidByDetail,
+        splitDetail: ev.splitDetail,
+        amount: formatAmt(ev.amountMinor),
+        memberCells,
+      };
+    });
+
+    const totalExpensesMinor = expenses.reduce((sum, e) => sum + e.amountMinor, 0n);
+    const totalSettlementsMinor = settlements.reduce((sum, s) => sum + s.amountMinor, 0n);
+    const suggestedSettlements = computeMinCashFlowSettlements(
+      memberList.map((m) => ({ userId: m.userId, fullName: m.name, netBalanceMinor: m.net })),
+    );
+
     return {
       groupName: group.name,
       currencyCode: group.currencyCode,
-      generatedAt: new Date().toISOString().slice(0, 10),
-      memberSummary: Array.from(memberStats.values()).map((s) => ({
+      generatedAt: formatIstDateTime(new Date()),
+      totalExpenses: formatAmt(totalExpensesMinor),
+      totalSettlements: formatAmt(totalSettlementsMinor),
+      memberNames: memberList.map((m) => m.name),
+      memberSummary: memberList.map((s) => ({
         member: s.name,
         paid: formatAmt(s.paid),
         share: formatAmt(s.share),
@@ -177,18 +296,26 @@ export class ReportsService {
         netBalance: formatAmt(s.net),
         status: s.net > 0n ? 'Receivable' : s.net < 0n ? 'Payable' : 'Settled',
       })),
+      suggestedSettlements: suggestedSettlements.map((s) => ({
+        from: s.fromName,
+        to: s.toName,
+        amount: formatAmt(s.amountMinor),
+      })),
+      passbookRows,
       vouchers: expenses.map((ex, idx) => ({
         voucherNo: `VCH-${String(idx + 1).padStart(3, '0')}`,
         date: ex.expenseDate.toISOString().slice(0, 10),
+        entryTimeIst: formatIstDateTime(ex.createdAt),
         particulars: ex.title,
         category: ex.category,
-        paidBy: ex.payers.map((p) => p.user.fullName).join(', '),
+        paidBy: ex.payers.map((p) => `${p.user.fullName} (${formatAmt(p.paidAmountMinor)})`).join(', '),
+        splitBreakdown: ex.splits.map((sp) => `${sp.user.fullName} (${formatAmt(sp.owedAmountMinor)})`).join(', '),
         splitMethod: ex.splitMethod,
         amount: formatAmt(ex.amountMinor),
       })),
       settlements: settlements.map((s, idx) => ({
         voucherNo: `STL-${String(idx + 1).padStart(3, '0')}`,
-        date: (s.resolvedAt ?? s.createdAt).toISOString().slice(0, 10),
+        date: formatIstDateTime(s.resolvedAt ?? s.createdAt),
         from: s.debtor.fullName,
         to: s.creditor.fullName,
         method: s.paymentMethod ?? 'Transfer',
@@ -201,19 +328,86 @@ export class ReportsService {
     data: Awaited<ReturnType<ReportsService['getTallyStatement']>>,
   ): Promise<Buffer> {
     const wb = new ExcelJS.Workbook();
+
+    // Sheet 1: Complete Passbook with Per-Member Running Calculation
+    const passbook = wb.addWorksheet('Passbook & Calculations');
+    passbook.addRow([`PymetSharing Passbook Statement: ${data.groupName} (${data.currencyCode})`]).font = {
+      bold: true,
+      size: 13,
+    };
+    passbook.addRow([`Generated (IST): ${data.generatedAt} | Total Expenses: ${data.totalExpenses} ${data.currencyCode} | Total Settled: ${data.totalSettlements} ${data.currencyCode}`]);
+    passbook.addRow([]);
+
+    const passHeaders = [
+      'Voucher No',
+      'Expense Date',
+      'Entry Time (IST)',
+      'Type',
+      'Particulars / Title',
+      'Category',
+      'Split Mode',
+      `Paid By (${data.currencyCode})`,
+      `Split Shares (${data.currencyCode})`,
+      `Total Amount (${data.currencyCode})`,
+      ...data.memberNames.flatMap((m) => [`${m} Net (+/-)`, `${m} Running Bal`]),
+    ];
+    const passHeaderRow = passbook.addRow(passHeaders);
+    passHeaderRow.font = { bold: true };
+
+    for (const row of data.passbookRows) {
+      passbook.addRow([
+        row.voucherNo,
+        row.expenseDate,
+        row.dateTimeIst,
+        row.entryType,
+        row.title,
+        row.category,
+        row.splitMethod,
+        row.paidByDetail,
+        row.splitDetail,
+        row.amount,
+        ...row.memberCells.flatMap((c) => [c.delta, c.runningBalance]),
+      ]);
+    }
+
+    passbook.addRow([]);
+    const closingRow = passbook.addRow([
+      'CLOSING TOTAL',
+      '',
+      '',
+      '',
+      `Expenses: ${data.totalExpenses} | Settled: ${data.totalSettlements}`,
+      '',
+      '',
+      '',
+      '',
+      data.totalExpenses,
+      ...data.memberSummary.flatMap((m) => [m.netBalance, m.status]),
+    ]);
+    closingRow.font = { bold: true };
+
+    passbook.columns.forEach((col) => {
+      col.width = 22;
+    });
+
+    // Sheet 2: Tally Member Ledger + Suggested Settlements
     const ledgerSheet = wb.addWorksheet('Tally Member Ledger');
-    ledgerSheet.addRow([`Group Tally Statement: ${data.groupName} (${data.currencyCode})`]);
-    ledgerSheet.addRow([`Generated: ${data.generatedAt}`]);
+    ledgerSheet.addRow([`Group Tally Statement: ${data.groupName} (${data.currencyCode})`]).font = {
+      bold: true,
+      size: 13,
+    };
+    ledgerSheet.addRow([`Generated (IST): ${data.generatedAt}`]);
     ledgerSheet.addRow([]);
-    ledgerSheet.addRow([
+    const ledgerHeader = ledgerSheet.addRow([
       'Member',
-      `Paid (${data.currencyCode})`,
-      `Share (${data.currencyCode})`,
+      `Total Paid (${data.currencyCode})`,
+      `Total Share (${data.currencyCode})`,
       'Settled Out',
       'Received In',
       'Net Balance',
       'Status',
     ]);
+    ledgerHeader.font = { bold: true };
     for (const m of data.memberSummary) {
       ledgerSheet.addRow([
         m.member,
@@ -225,34 +419,57 @@ export class ReportsService {
         m.status,
       ]);
     }
+    ledgerSheet.addRow([]);
+    ledgerSheet.addRow(['Suggested Settlements (Who Pays Whom)', 'Receiver', `Amount (${data.currencyCode})`]).font = {
+      bold: true,
+    };
+    for (const s of data.suggestedSettlements) {
+      ledgerSheet.addRow([`${s.from} pays`, s.to, s.amount]);
+    }
+    ledgerSheet.columns.forEach((col) => {
+      col.width = 22;
+    });
 
+    // Sheet 3: Expense Vouchers
     const voucherSheet = wb.addWorksheet('Expense Vouchers');
     voucherSheet.addRow([
       'Voucher No',
-      'Date',
+      'Expense Date',
+      'Entry Time (IST)',
       'Particulars',
       'Category',
       'Paid By',
-      'Split',
+      'Split Breakdown',
+      'Split Mode',
       `Amount (${data.currencyCode})`,
-    ]);
+    ]).font = { bold: true };
     for (const v of data.vouchers) {
       voucherSheet.addRow([
         v.voucherNo,
         v.date,
+        v.entryTimeIst,
         v.particulars,
         v.category,
         v.paidBy,
+        v.splitBreakdown,
         v.splitMethod,
         v.amount,
       ]);
     }
+    voucherSheet.columns.forEach((col) => {
+      col.width = 22;
+    });
 
+    // Sheet 4: Approved Settlements
     const settlementSheet = wb.addWorksheet('Approved Settlements');
-    settlementSheet.addRow(['Voucher No', 'Date', 'From', 'To', 'Method', `Amount (${data.currencyCode})`]);
+    settlementSheet.addRow(['Voucher No', 'Date (IST)', 'From', 'To', 'Method', `Amount (${data.currencyCode})`]).font =
+      { bold: true };
     for (const s of data.settlements) {
       settlementSheet.addRow([s.voucherNo, s.date, s.from, s.to, s.method, s.amount]);
     }
+    settlementSheet.columns.forEach((col) => {
+      col.width = 22;
+    });
 
     const buf = await wb.xlsx.writeBuffer();
     return Buffer.from(buf);

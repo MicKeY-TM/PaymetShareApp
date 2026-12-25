@@ -25,10 +25,69 @@ import { formatIst, playNotificationSound } from './lib/sound';
 
 interface NotificationItem {
   id: string;
+  groupId?: string | null;
   type: string;
   titleKey: string;
+  bodyKey?: string;
+  paramsJson?: Record<string, unknown>;
   isRead: boolean;
   createdAt: string;
+}
+
+function formatNotificationText(n: NotificationItem): { title: string; body: string } {
+  const p = (n.paramsJson ?? {}) as Record<string, string | undefined>;
+  if (p.kind === 'CHAT_MESSAGE' || n.titleKey === 'notification.chat_message.title') {
+    return {
+      title: `Message from ${p.senderName ?? 'Member'}${p.groupName ? ` · ${p.groupName}` : ''}`,
+      body: p.preview ?? 'New group chat message',
+    };
+  }
+  if (n.type === 'EXPENSE_CREATED') {
+    return {
+      title: `New Expense: ${p.title ?? 'Group Expense'}`,
+      body: p.amountFormatted ? `Amount: ${p.amountFormatted}` : 'A new shared expense was added',
+    };
+  }
+  if (n.type === 'EXPENSE_UPDATED') {
+    return {
+      title: `Expense Updated: ${p.title ?? 'Group Expense'}`,
+      body: p.reason ? `Reported: ${p.reason}` : p.amountFormatted ? `Updated amount: ${p.amountFormatted}` : 'An expense was updated',
+    };
+  }
+  if (n.type === 'EXPENSE_REVERSED') {
+    return {
+      title: `Expense Reversed: ${p.title ?? 'Entry'}`,
+      body: 'Reversed by group admin. Please review.',
+    };
+  }
+  if (n.type === 'SETTLEMENT_REQUESTED') {
+    return {
+      title: 'Payment Requested',
+      body: 'A group member requested settlement.',
+    };
+  }
+  if (n.type === 'SETTLEMENT_MARKED_PAID') {
+    return {
+      title: 'Payment Marked as Paid',
+      body: p.paymentMethod ? `Method: ${p.paymentMethod} — awaiting your approval` : 'Awaiting your approval',
+    };
+  }
+  if (n.type === 'SETTLEMENT_APPROVED') {
+    return {
+      title: 'Settlement Approved',
+      body: 'Your payment has been approved and posted to the ledger.',
+    };
+  }
+  if (n.type === 'SETTLEMENT_REJECTED') {
+    return {
+      title: p.reason ? 'Settlement Reported / Rejected' : 'Settlement Rejected',
+      body: p.reason ?? 'Please check the settlement details.',
+    };
+  }
+  return {
+    title: n.type.replace(/_/g, ' '),
+    body: p.preview ?? '',
+  };
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -218,13 +277,16 @@ export function App() {
     void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
 
     const socket = io('/ws', { auth: { token: tokens.accessToken } });
-    socket.on('notification', (payload?: { type?: string; senderName?: string; preview?: string }) => {
+    socket.on('connect', () => {
+      void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
+    });
+    socket.on('notification', (payload?: { type?: string; senderName?: string; groupName?: string; preview?: string }) => {
       playNotificationSound();
       void apiFetch<NotificationItem[]>('/notifications').then(setNotifications).catch(() => {});
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         const title =
           payload?.type === 'CHAT_MESSAGE'
-            ? `${payload.senderName ?? 'Group Chat'}`
+            ? `${payload.senderName ?? 'Group Chat'}${payload.groupName ? ` (${payload.groupName})` : ''}`
             : 'PymetSharing Update';
         const body =
           payload?.preview ??
@@ -459,17 +521,50 @@ export function App() {
               <p className="text-sm text-slate-500">No notifications yet.</p>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {notifications.map((n) => (
-                  <div key={n.id} className="flex items-center justify-between py-2.5 text-sm">
-                    <div>
-                      <p className="font-medium">{n.type}</p>
-                      <p className="text-xs text-slate-500">{formatIst(n.createdAt)} IST</p>
-                    </div>
-                    <Badge tone={n.isRead ? 'neutral' : 'brand'}>
-                      {n.isRead ? 'Read' : 'New'}
-                    </Badge>
-                  </div>
-                ))}
+                {notifications.map((n) => {
+                  const formatted = formatNotificationText(n);
+                  const targetGroupId =
+                    n.groupId ??
+                    (typeof n.paramsJson?.groupId === 'string' ? n.paramsJson.groupId : null);
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => {
+                        if (!n.isRead) {
+                          void apiFetch(`/notifications/${n.id}/read`, { method: 'POST' })
+                            .then(() =>
+                              setNotifications((prev) =>
+                                prev.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)),
+                              ),
+                            )
+                            .catch(() => {});
+                        }
+                        if (targetGroupId) {
+                          navigate(`/groups/${targetGroupId}`);
+                        }
+                      }}
+                      className="flex w-full items-center justify-between gap-3 py-3 text-left text-sm transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100">
+                          {formatted.title}
+                        </p>
+                        {formatted.body ? (
+                          <p className="truncate text-xs text-slate-600 dark:text-slate-300">
+                            {formatted.body}
+                          </p>
+                        ) : null}
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {formatIst(n.createdAt)} IST
+                        </p>
+                      </div>
+                      <Badge tone={n.isRead ? 'neutral' : 'brand'}>
+                        {n.isRead ? 'Read' : 'New'}
+                      </Badge>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </Card>

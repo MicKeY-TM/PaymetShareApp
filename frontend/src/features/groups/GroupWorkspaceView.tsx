@@ -56,6 +56,8 @@ interface LedgerBalanceResponse {
     fullName: string;
     totalPaidMinor: string;
     totalConsumedMinor: string;
+    totalSettledOutMinor?: string;
+    totalSettledInMinor?: string;
     netBalanceMinor: string;
     owedMinor: string;
     receivableMinor: string;
@@ -183,16 +185,20 @@ export function GroupWorkspaceView({
     void loadAll();
   }, [loadAll]);
 
+  const loadTimeline = useCallback(() => {
+    void apiFetch<TimelineItem[]>(`/groups/${groupId}/timeline?filter=${timelineFilter}`)
+      .then(setTimeline)
+      .catch(() => {});
+  }, [groupId, timelineFilter]);
+
   useEffect(() => {
     if (section === 'chat') {
       void apiFetch<ChatMessage[]>(`/groups/${groupId}/chat`).then(setChatMessages).catch(() => {});
       void apiFetch(`/groups/${groupId}/chat/read`, { method: 'POST' }).catch(() => {});
     } else if (section === 'activity') {
-      void apiFetch<TimelineItem[]>(`/groups/${groupId}/timeline?filter=${timelineFilter}`)
-        .then(setTimeline)
-        .catch(() => {});
+      loadTimeline();
     }
-  }, [section, groupId, timelineFilter]);
+  }, [section, groupId, loadTimeline]);
 
   useEffect(() => {
     const tokens = getStoredTokens();
@@ -201,14 +207,16 @@ export function GroupWorkspaceView({
     socket.emit('group:subscribe', { groupId });
     socket.on('chat:message', (msg: ChatMessage) => {
       setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      if (section === 'activity') loadTimeline();
     });
     socket.on('group:updated', () => {
       void loadAll();
+      if (section === 'activity') loadTimeline();
     });
     return () => {
       socket.disconnect();
     };
-  }, [groupId, loadAll]);
+  }, [groupId, loadAll, loadTimeline, section]);
 
   async function handleSendChat(e: FormEvent) {
     e.preventDefault();
@@ -877,7 +885,52 @@ export function GroupWorkspaceView({
       {section === 'settlements' ? (
         <div className="space-y-4">
           <Card>
-            <h3 className="mb-3 text-sm font-bold">Suggested Settlements</h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">All Members — Balance &amp; Calculation</h3>
+              <Badge tone={ledger.zeroSumVerified ? 'receivable' : 'owed'}>
+                {ledger.zeroSumVerified ? 'Ledger Zero-Sum Verified ✓' : 'Ledger Mismatch'}
+              </Badge>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {ledger.balances.map((b) => {
+                const net = BigInt(b.netBalanceMinor);
+                const isMe = b.userId === currentUserId;
+                return (
+                  <div
+                    key={b.userId}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                        {b.fullName}{' '}
+                        {isMe ? <span className="text-xs font-normal text-brand-600">(You)</span> : null}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Paid: {formatMinor(b.totalPaidMinor, detail.currencyCode, detail.minorUnitDigits)} · Share:{' '}
+                        {formatMinor(b.totalConsumedMinor, detail.currencyCode, detail.minorUnitDigits)}
+                        {BigInt(b.totalSettledOutMinor ?? '0') > 0n
+                          ? ` · Settled Out: ${formatMinor(b.totalSettledOutMinor ?? '0', detail.currencyCode, detail.minorUnitDigits)}`
+                          : ''}
+                        {BigInt(b.totalSettledInMinor ?? '0') > 0n
+                          ? ` · Received: ${formatMinor(b.totalSettledInMinor ?? '0', detail.currencyCode, detail.minorUnitDigits)}`
+                          : ''}
+                      </p>
+                    </div>
+                    <Badge tone={net > 0n ? 'receivable' : net < 0n ? 'owed' : 'neutral'}>
+                      {net > 0n
+                        ? `Gets ${formatMinor(b.receivableMinor, detail.currencyCode, detail.minorUnitDigits)}`
+                        : net < 0n
+                          ? `Owes ${formatMinor(b.owedMinor, detail.currencyCode, detail.minorUnitDigits)}`
+                          : 'Settled up'}
+                    </Badge>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          <Card>
+            <h3 className="mb-3 text-sm font-bold">Suggested Settlements (Who Pays Whom)</h3>
             {ledger.suggestedSettlements.length === 0 ? (
               <p className="text-sm text-slate-500">Everyone is settled up!</p>
             ) : (
@@ -889,17 +942,26 @@ export function GroupWorkspaceView({
                       st.creditorId === s.toUserId &&
                       ['UNPAID', 'PAYMENT_REQUESTED', 'PENDING_APPROVAL'].includes(st.status),
                   );
+                  const isPayer = s.fromUserId === currentUserId;
+                  const isReceiver = s.toUserId === currentUserId;
                   return (
                     <div
                       key={i}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-800"
                     >
-                      <span>
-                        <strong>{s.fromName}</strong> → <strong>{s.toName}</strong>{' '}
-                        <strong className="tabular-nums text-brand-600">
-                          {formatMinor(s.amountMinor, detail.currencyCode, detail.minorUnitDigits)}
-                        </strong>
-                      </span>
+                      <div>
+                        <p>
+                          <strong>{isPayer ? 'You' : s.fromName}</strong>{' '}
+                          <span className="text-slate-500">{isPayer ? 'owe' : 'owes'}</span>{' '}
+                          <strong>{isReceiver ? 'you' : s.toName}</strong>{' '}
+                          <strong className="tabular-nums text-brand-600">
+                            {formatMinor(s.amountMinor, detail.currencyCode, detail.minorUnitDigits)}
+                          </strong>
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {s.fromName} pays → {s.toName} receives
+                        </p>
+                      </div>
                       {hasActive ? (
                         <Badge tone="pending">Request Active</Badge>
                       ) : s.fromUserId === currentUserId ? (
