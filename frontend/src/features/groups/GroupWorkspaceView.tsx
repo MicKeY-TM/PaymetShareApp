@@ -847,7 +847,7 @@ export function GroupWorkspaceView({
       {section === 'members' ? (
         <Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold">Active Members ({detail.members.length} / 50)</h3>
+            <h3 className="text-sm font-bold">Active Members ({detail.members.length} / 25)</h3>
             <div className="flex flex-wrap items-center gap-2">
               {isAdminOrOwner ? (
                 <Button size="sm" variant="secondary" onClick={() => void handleGenerateInvite()}>

@@ -371,7 +371,7 @@ export function EnterpriseAdminView({
     DEFAULT_LANGUAGE: 'EN',
     MAINTENANCE_MODE: false,
     REGISTRATION_OPEN: true,
-    MAX_GROUP_MEMBERS: 50,
+    MAX_GROUP_MEMBERS: 25,
   });
 
   // SMTP

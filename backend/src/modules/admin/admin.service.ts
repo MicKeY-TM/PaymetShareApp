@@ -981,7 +981,7 @@ export class AdminService {
       DEFAULT_LANGUAGE: map.get('DEFAULT_LANGUAGE') || 'EN',
       MAINTENANCE_MODE: map.get('MAINTENANCE_MODE') === 'true',
       REGISTRATION_OPEN: map.get('REGISTRATION_OPEN') !== 'false',
-      MAX_GROUP_MEMBERS: Number(map.get('MAX_GROUP_MEMBERS') || 50),
+      MAX_GROUP_MEMBERS: Number(map.get('MAX_GROUP_MEMBERS') || 25),
     };
   }
 

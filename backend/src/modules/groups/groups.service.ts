@@ -282,8 +282,8 @@ export class GroupsService {
       const activeCount = await tx.groupMember.count({
         where: { groupId: invitation.groupId, status: 'ACTIVE' },
       });
-      if (activeCount >= 50) {
-        throw new BadRequestException('This group has reached the maximum limit of 50 members');
+      if (activeCount >= 25) {
+        throw new BadRequestException('This group has reached the maximum limit of 25 members');
       }
 
       if (existing) {

@@ -35,4 +35,20 @@ describe('Ledger & Settlement Suggestion Engine', () => {
     ]);
     expect(suggestions).toEqual([]);
   });
+
+  it('resolves multi-member cyclic debts (A, B, C, D) into minimal exact transfers', () => {
+    // A: +450.00, D: +130.00, B: -290.00, C: -290.00 (sum = 0)
+    const suggestions = computeMinCashFlowSettlements([
+      { userId: 'a', fullName: 'A', netBalanceMinor: 45000n },
+      { userId: 'b', fullName: 'B', netBalanceMinor: -29000n },
+      { userId: 'c', fullName: 'C', netBalanceMinor: -29000n },
+      { userId: 'd', fullName: 'D', netBalanceMinor: 13000n },
+    ]);
+
+    expect(suggestions).toEqual([
+      { fromUserId: 'b', fromName: 'B', toUserId: 'a', toName: 'A', amountMinor: 29000n },
+      { fromUserId: 'c', fromName: 'C', toUserId: 'a', toName: 'A', amountMinor: 16000n },
+      { fromUserId: 'c', fromName: 'C', toUserId: 'd', toName: 'D', amountMinor: 13000n },
+    ]);
+  });
 });
