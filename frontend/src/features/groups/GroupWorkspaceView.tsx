@@ -48,6 +48,21 @@ interface GroupDetail {
 }
 
 interface LedgerBalanceResponse {
+  month?: string;
+  availableMonths?: string[];
+  dueMonths?: Array<{
+    month: string;
+    label: string;
+    isSettled: boolean;
+    totalDueMinor: string;
+    unsettledMembers: Array<{
+      userId: string;
+      fullName: string;
+      netBalanceMinor: string;
+      owedMinor: string;
+      receivableMinor: string;
+    }>;
+  }>;
   currencyCode: string;
   minorUnitDigits: number;
   zeroSumVerified: boolean;
@@ -84,6 +99,7 @@ interface ExpenseItem {
   isPersonalOnly: boolean;
   status: string;
   expenseDate: string;
+  createdAt?: string;
   payers: Array<{ userId: string; paidAmountMinor: string; user: { fullName: string } }>;
   splits: Array<{
     userId: string;
@@ -91,6 +107,7 @@ interface ExpenseItem {
     shareWeight: number | null;
     percentageBps: number | null;
     isParticipant: boolean;
+    user?: { fullName: string };
   }>;
   receipts: Array<{ id: string; originalFilename: string }>;
 }
@@ -148,6 +165,17 @@ export function GroupWorkspaceView({
   >('all');
   const [settlements, setSettlements] = useState<SettlementItem[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+    const m = parts.find((p) => p.type === 'month')?.value ?? '12';
+    return `${y}-${m}`;
+  });
+  const [detailExpense, setDetailExpense] = useState<ExpenseItem | null>(null);
   const [showAddExpense, setShowAddExpense] = useState(false);
   const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
   const [reportingExpenseId, setReportingExpenseId] = useState<string | null>(null);
@@ -167,7 +195,7 @@ export function GroupWorkspaceView({
     try {
       const [d, l, ex, st] = await Promise.all([
         apiFetch<GroupDetail>(`/groups/${groupId}`),
-        apiFetch<LedgerBalanceResponse>(`/ledger/group/${groupId}/balances`),
+        apiFetch<LedgerBalanceResponse>(`/ledger/group/${groupId}/balances?month=${selectedMonth}`),
         apiFetch<ExpenseItem[]>(`/expenses/group/${groupId}`),
         apiFetch<SettlementItem[]>(`/settlements/group/${groupId}`),
       ]);
@@ -179,7 +207,7 @@ export function GroupWorkspaceView({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load group');
     }
-  }, [groupId]);
+  }, [groupId, selectedMonth]);
 
   useEffect(() => {
     void loadAll();
@@ -261,7 +289,10 @@ export function GroupWorkspaceView({
           creditorId: toUserId,
           amountMinor,
           idempotencyKey: generateUuid(),
-          note: 'Group settlement',
+          note:
+            selectedMonth !== 'all'
+              ? `[Month:${selectedMonth}] Group settlement`
+              : 'Group settlement',
         }),
       });
       setMessage('Settlement request sent.');
@@ -283,7 +314,10 @@ export function GroupWorkspaceView({
           creditorId: toUserId,
           amountMinor,
           idempotencyKey: generateUuid(),
-          note: 'Direct payment',
+          note:
+            selectedMonth !== 'all'
+              ? `[Month:${selectedMonth}] Direct payment`
+              : 'Direct payment',
         }),
       });
       await apiFetch(`/settlements/${created.id}/mark-paid`, {
@@ -334,7 +368,19 @@ export function GroupWorkspaceView({
   const myRole = detail.members.find((m) => m.userId === currentUserId)?.role;
   const isAdminOrOwner = myRole === 'OWNER' || myRole === 'ADMIN';
   const myBalance = ledger.balances.find((b) => b.userId === currentUserId);
-  const activeExpenses = expenses.filter((e) => e.status === 'POSTED');
+  const allPostedExpenses = expenses
+    .filter((e) => e.status === 'POSTED')
+    .sort((a, b) => {
+      const dDiff = new Date(b.expenseDate).getTime() - new Date(a.expenseDate).getTime();
+      return dDiff !== 0
+        ? dDiff
+        : new Date(b.createdAt ?? b.expenseDate).getTime() -
+            new Date(a.createdAt ?? a.expenseDate).getTime();
+    });
+  const activeExpenses =
+    selectedMonth === 'all'
+      ? allPostedExpenses
+      : allPostedExpenses.filter((e) => e.expenseDate.slice(0, 7) === selectedMonth);
   const reversedExpenses = expenses.filter((e) => e.status !== 'POSTED');
   const totalExpensesMinor = activeExpenses
     .filter((e) => !e.isPersonalOnly)
@@ -342,15 +388,18 @@ export function GroupWorkspaceView({
 
   async function downloadTally(format: 'pdf' | 'xlsx' | 'csv') {
     const tokens = getStoredTokens();
-    const res = await fetch(`/api/v1/reports/group/${groupId}/tally?format=${format}`, {
-      headers: tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
-    });
+    const res = await fetch(
+      `/api/v1/reports/group/${groupId}/tally?format=${format}&month=${selectedMonth}`,
+      {
+        headers: tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
+      },
+    );
     if (!res.ok) return;
     const blob = await res.blob();
     const href = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = href;
-    a.download = `tally-${detail?.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'group'}.${format}`;
+    a.download = `tally-${detail?.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'group'}-${selectedMonth}.${format}`;
     a.click();
     URL.revokeObjectURL(href);
   }
@@ -385,11 +434,26 @@ export function GroupWorkspaceView({
               </p>
             </div>
           </div>
-          {!detail.isArchived ? (
-            <Button size="sm" onClick={() => setShowAddExpense(true)}>
-              <Plus className="h-4 w-4" /> Add Expense
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              aria-label="Filter by Month and Year"
+              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <option value="all">All Months</option>
+              {(ledger.availableMonths ?? []).map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            {!detail.isArchived ? (
+              <Button size="sm" onClick={() => setShowAddExpense(true)}>
+                <Plus className="h-4 w-4" /> Add Expense
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         {/* Non-scrolling adaptive section tabs */}
@@ -490,22 +554,87 @@ export function GroupWorkspaceView({
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {activeExpenses.slice(0, 5).map((ex) => (
-                  <div key={ex.id} className="flex items-center justify-between py-2.5 text-sm">
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => setDetailExpense(ex)}
+                    className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-sm transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                  >
                     <div className="min-w-0">
                       <p className="truncate font-semibold">{ex.title}</p>
                       <p className="text-xs text-slate-500">
-                        Paid by {ex.payers.map((p) => p.user.fullName).join(', ')} ·{' '}
-                        {ex.isPersonalOnly ? 'Personal' : ex.splitMethod}
+                        {formatIst(ex.createdAt ?? ex.expenseDate)} · Paid by{' '}
+                        {ex.payers.map((p) => p.user.fullName).join(', ')} ·{' '}
+                        {ex.isPersonalOnly
+                          ? 'Personal'
+                          : `${ex.splitMethod} (${ex.splits.filter((sp) => sp.isParticipant).length} members)`}
                       </p>
                     </div>
-                    <span className="font-bold tabular-nums">
+                    <span className="shrink-0 font-bold tabular-nums">
                       {formatMinor(ex.amountMinor, ex.currencyCode, detail.minorUnitDigits)}
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
           </Card>
+
+          {ledger.dueMonths && ledger.dueMonths.length > 0 ? (
+            <Card>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold">Due Months — All Members</h3>
+                  <p className="text-xs text-slate-500">
+                    Unsettled balances grouped by month across all members
+                  </p>
+                </div>
+                <Badge tone="pending">{ledger.dueMonths.length} due month(s)</Badge>
+              </div>
+              <div className="space-y-2.5">
+                {ledger.dueMonths.map((dm) => (
+                  <div
+                    key={dm.month}
+                    className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
+                  >
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {dm.label} ({dm.month})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Badge tone="pending">
+                          Total Due:{' '}
+                          {formatMinor(dm.totalDueMinor, detail.currencyCode, detail.minorUnitDigits)}
+                        </Badge>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setSelectedMonth(dm.month);
+                            setSection('settlements');
+                          }}
+                        >
+                          Settle Month
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {dm.unsettledMembers.map((um) => {
+                        const net = BigInt(um.netBalanceMinor);
+                        return (
+                          <Badge key={um.userId} tone={net < 0n ? 'owed' : 'receivable'}>
+                            {um.fullName}:{' '}
+                            {net < 0n
+                              ? `owes ${formatMinor(um.owedMinor, detail.currencyCode, detail.minorUnitDigits)}`
+                              : `gets ${formatMinor(um.receivableMinor, detail.currencyCode, detail.minorUnitDigits)}`}
+                          </Badge>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : null}
         </div>
       ) : null}
 
@@ -580,20 +709,27 @@ export function GroupWorkspaceView({
                   key={ex.id}
                   className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
                 >
-                  <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setDetailExpense(ex)}
+                    className="min-w-0 flex-1 text-left"
+                  >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold">{ex.title}</span>
+                      <span className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+                        {ex.title}
+                      </span>
                       <Badge tone={ex.isPersonalOnly ? 'neutral' : 'brand'}>
                         {ex.isPersonalOnly ? 'Personal' : ex.splitMethod}
                       </Badge>
                       {ex.status === 'REVERSED' ? <Badge tone="owed">Reversed</Badge> : null}
                     </div>
                     <p className="text-xs text-slate-500">
-                      {ex.expenseDate.slice(0, 10)} · Paid by{' '}
-                      {ex.payers.map((p) => p.user.fullName).join(', ')}
+                      {ex.expenseDate.slice(0, 10)} ({formatIstTimeOnly(ex.createdAt ?? ex.expenseDate)}) · Paid by{' '}
+                      {ex.payers.map((p) => p.user.fullName).join(', ')} · Split:{' '}
+                      {ex.splits.filter((sp) => sp.isParticipant).length} member(s)
                       {ex.receipts.length > 0 ? ` · ${ex.receipts.length} receipt` : ''}
                     </p>
-                  </div>
+                  </button>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold tabular-nums">
                       {formatMinor(ex.amountMinor, ex.currencyCode, detail.minorUnitDigits)}
@@ -711,12 +847,36 @@ export function GroupWorkspaceView({
       {section === 'members' ? (
         <Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold">Active Members ({detail.members.length})</h3>
-            {isAdminOrOwner ? (
-              <Button size="sm" variant="secondary" onClick={() => void handleGenerateInvite()}>
-                <Share2 className="h-4 w-4" /> Invite People
-              </Button>
-            ) : null}
+            <h3 className="text-sm font-bold">Active Members ({detail.members.length} / 50)</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdminOrOwner ? (
+                <Button size="sm" variant="secondary" onClick={() => void handleGenerateInvite()}>
+                  <Share2 className="h-4 w-4" /> Invite People
+                </Button>
+              ) : null}
+              {myRole !== 'OWNER' ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        'Exit this group? You can only exit if all your payables and receivables are settled to 0.',
+                      )
+                    ) {
+                      setError(null);
+                      void apiFetch(`/groups/${groupId}/leave`, { method: 'POST' })
+                        .then(() => onDeleted())
+                        .catch((err) =>
+                          setError(err instanceof Error ? err.message : 'Cannot exit group'),
+                        );
+                    }
+                  }}
+                >
+                  Exit Group
+                </Button>
+              ) : null}
+            </div>
           </div>
 
           {inviteCode ? (
@@ -1250,6 +1410,121 @@ export function GroupWorkspaceView({
             </p>
           )}
         </Card>
+      ) : null}
+
+      {detailExpense ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <Card className="max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 text-sm">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {detailExpense.title}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {detailExpense.category} · Expense Date: {detailExpense.expenseDate.slice(0, 10)} ·
+                  Entered: {formatIst(detailExpense.createdAt ?? detailExpense.expenseDate)} IST
+                </p>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => setDetailExpense(null)}>
+                Close
+              </Button>
+            </div>
+
+            <div className="mb-4 flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+              <div>
+                <p className="text-xs text-slate-500">Total Amount</p>
+                <p className="text-lg font-bold tabular-nums text-brand-600">
+                  {formatMinor(detailExpense.amountMinor, detailExpense.currencyCode, detail.minorUnitDigits)}
+                </p>
+              </div>
+              <Badge tone={detailExpense.isPersonalOnly ? 'neutral' : 'brand'}>
+                {detailExpense.isPersonalOnly ? 'Personal' : detailExpense.splitMethod}
+              </Badge>
+            </div>
+
+            {detailExpense.description ? (
+              <p className="mb-3 text-xs text-slate-600 dark:text-slate-300">
+                {detailExpense.description}
+              </p>
+            ) : null}
+
+            <div className="mb-4 space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Paid By ({detailExpense.payers.length})
+              </p>
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 px-3 dark:divide-slate-800 dark:border-slate-800">
+                {detailExpense.payers.map((p) => (
+                  <div key={p.userId} className="flex justify-between py-2 text-xs">
+                    <span className="font-medium">{p.user.fullName}</span>
+                    <span className="font-bold tabular-nums text-receivable-600">
+                      {formatMinor(p.paidAmountMinor, detailExpense.currencyCode, detail.minorUnitDigits)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="mb-4 space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Split Among ({detailExpense.splits.filter((sp) => sp.isParticipant).length} Members)
+              </p>
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 px-3 dark:divide-slate-800 dark:border-slate-800">
+                {detailExpense.splits
+                  .filter((sp) => sp.isParticipant)
+                  .map((sp) => (
+                    <div key={sp.userId} className="flex justify-between py-2 text-xs">
+                      <span className="font-medium">
+                      {sp.user?.fullName ??
+                        detail.members.find((m) => m.userId === sp.userId)?.user.fullName ??
+                        'Member'}
+                    </span>
+                      <span className="font-bold tabular-nums text-owed-600">
+                        {formatMinor(sp.owedAmountMinor, detailExpense.currencyCode, detail.minorUnitDigits)}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+
+            {detailExpense.status === 'POSTED' &&
+            detailExpense.createdById !== currentUserId &&
+            (detailExpense.payers.some((p) => p.userId === currentUserId) ||
+              detailExpense.splits.some((sp) => sp.userId === currentUserId && sp.isParticipant)) ? (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 dark:border-rose-900 dark:bg-rose-950/30">
+                <p className="mb-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  Disagree with this entry? Report it to the creator &amp; group admins:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={reportReason}
+                    onChange={(e) => setReportReason(e.target.value)}
+                    placeholder="Reason (e.g. I was not part of this meal / wrong share)"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      if (reportReason.trim().length < 3) return;
+                      void apiFetch(`/expenses/${detailExpense.id}/report`, {
+                        method: 'POST',
+                        body: JSON.stringify({ reason: reportReason.trim() }),
+                      }).then(() => {
+                        setReportReason('');
+                        setDetailExpense(null);
+                        setMessage('Disagreement reported to expense creator and group admins.');
+                        return loadAll();
+                      });
+                    }}
+                  >
+                    <Flag className="h-3.5 w-3.5" /> Report
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </Card>
+        </div>
       ) : null}
 
       {showAddExpense ? (

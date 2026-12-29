@@ -68,10 +68,12 @@ export class ReportsController {
     @CurrentUser() user: AuthUser,
     @Param('groupId') groupId: string,
     @Query('format') format: 'pdf' | 'xlsx' | 'csv' = 'pdf',
+    @Query('month') month: string | undefined,
     @Res() res: Response,
   ) {
-    const data = await this.reportsService.getTallyStatement(groupId, user.userId);
+    const data = await this.reportsService.getTallyStatement(groupId, user.userId, month);
     const safeName = data.groupName.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const monthSuffix = data.month === 'all' ? 'all' : data.month;
 
     if (format === 'xlsx') {
       const buf = await this.reportsService.tallyToExcelBuffer(data);
@@ -79,25 +81,35 @@ export class ReportsController {
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
-      res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}.xlsx"`);
+      res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}-${monthSuffix}.xlsx"`);
       return res.send(buf);
     }
 
     if (format === 'csv') {
-      const header = 'VoucherNo,Date,Particulars,Category,PaidBy,Split,Amount,Currency';
+      const header = 'VoucherNo,Date,Particulars,Category,PaidBy,SplitBreakdown,SplitMode,Amount,Currency';
       const lines = data.vouchers.map((v) =>
-        [v.voucherNo, v.date, v.particulars, v.category, v.paidBy, v.splitMethod, v.amount, data.currencyCode]
+        [
+          v.voucherNo,
+          v.date,
+          v.particulars,
+          v.category,
+          v.paidBy,
+          v.splitBreakdown,
+          v.splitMethod,
+          v.amount,
+          data.currencyCode,
+        ]
           .map((x) => `"${String(x).replace(/"/g, '""')}"`)
           .join(','),
       );
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}.csv"`);
+      res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}-${monthSuffix}.csv"`);
       return res.send([header, ...lines].join('\n'));
     }
 
     const buf = await this.reportsService.tallyToPdfBuffer(data);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="tally-${safeName}-${monthSuffix}.pdf"`);
     return res.send(buf);
   }
 

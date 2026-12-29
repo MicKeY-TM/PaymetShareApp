@@ -1,4 +1,4 @@
-import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser, type AuthUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { LedgerService } from './ledger.service';
@@ -14,7 +14,11 @@ export class LedgerController {
   }
 
   @Get('group/:groupId/balances')
-  getGroupBalances(@CurrentUser() user: AuthUser, @Param('groupId') groupId: string) {
-    return this.ledgerService.getGroupBalances(groupId, user.userId);
+  getGroupBalances(
+    @CurrentUser() user: AuthUser,
+    @Param('groupId') groupId: string,
+    @Query('month') month?: string,
+  ) {
+    return this.ledgerService.getGroupBalances(groupId, user.userId, month);
   }
 }

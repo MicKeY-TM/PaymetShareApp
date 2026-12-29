@@ -279,6 +279,13 @@ export class GroupsService {
         return { groupId: invitation.groupId, alreadyMember: true };
       }
 
+      const activeCount = await tx.groupMember.count({
+        where: { groupId: invitation.groupId, status: 'ACTIVE' },
+      });
+      if (activeCount >= 50) {
+        throw new BadRequestException('This group has reached the maximum limit of 50 members');
+      }
+
       if (existing) {
         await tx.groupMember.update({
           where: { id: existing.id },
@@ -576,6 +583,63 @@ export class GroupsService {
       update: { lastReadAt: new Date() },
     });
     return { ok: true };
+  }
+
+  async leaveGroup(groupId: string, userId: string) {
+    const member = await this.assertActiveMember(groupId, userId);
+    if (member.role === 'OWNER') {
+      throw new BadRequestException('Group owner must transfer ownership before exiting the group');
+    }
+
+    const [ledgerAgg, pendingCount] = await Promise.all([
+      this.prisma.ledgerEntry.aggregate({
+        where: { groupId, userId },
+        _sum: { amountMinor: true },
+      }),
+      this.prisma.settlement.count({
+        where: {
+          groupId,
+          status: { in: ['UNPAID', 'PAYMENT_REQUESTED', 'PENDING_APPROVAL'] },
+          OR: [{ debtorId: userId }, { creditorId: userId }],
+        },
+      }),
+    ]);
+
+    const net = ledgerAgg._sum.amountMinor ?? 0n;
+    if (net !== 0n) {
+      throw new BadRequestException(
+        'Cannot exit group until all balances are settled (both payable and receivable must be zero).',
+      );
+    }
+    if (pendingCount > 0) {
+      throw new BadRequestException(
+        'Cannot exit group while you have pending settlement requests.',
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.groupMember.update({
+        where: { groupId_userId: { groupId, userId } },
+        data: { status: 'LEFT', leftAt: new Date() },
+      });
+      await tx.groupActivity.create({
+        data: {
+          groupId,
+          actorId: userId,
+          action: 'MEMBER_LEFT',
+          entityType: 'GROUP_MEMBER',
+          entityId: userId,
+          summary: 'Exited the group after settling all dues',
+        },
+      });
+      await tx.group.update({
+        where: { id: groupId },
+        data: { syncSequence: { increment: 1 } },
+      });
+    });
+
+    this.realtime?.emitToGroup(groupId, 'group:updated', { eventType: 'MEMBER_LEFT', userId });
+    return { left: true, groupId };
   }
 
   async getUnifiedTimeline(

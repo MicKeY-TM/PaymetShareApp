@@ -49,6 +49,34 @@ export function removeOfflineDraft(idempotencyKey: string): void {
   localStorage.setItem(OFFLINE_DRAFTS_KEY, JSON.stringify(drafts));
 }
 
+let inflightRefresh: Promise<SessionTokens | null> | null = null;
+
+async function refreshSessionSingleFlight(refreshToken: string): Promise<SessionTokens | null> {
+  if (inflightRefresh) return inflightRefresh;
+  inflightRefresh = (async () => {
+    try {
+      const refreshRes = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!refreshRes.ok) {
+        setStoredTokens(null);
+        return null;
+      }
+      const next = (await refreshRes.json()) as SessionTokens;
+      setStoredTokens({ accessToken: next.accessToken, refreshToken: next.refreshToken });
+      return { accessToken: next.accessToken, refreshToken: next.refreshToken };
+    } catch {
+      return null;
+    } finally {
+      inflightRefresh = null;
+    }
+  })();
+  return inflightRefresh;
+}
+
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const tokens = getStoredTokens();
   const headers = new Headers(init.headers);
@@ -62,19 +90,10 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   let res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'include' });
 
   if (res.status === 401 && tokens?.refreshToken && !path.startsWith('/auth/refresh')) {
-    const refreshRes = await fetch('/api/v1/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ refreshToken: tokens.refreshToken }),
-    });
-    if (refreshRes.ok) {
-      const next = (await refreshRes.json()) as SessionTokens;
-      setStoredTokens({ accessToken: next.accessToken, refreshToken: next.refreshToken });
+    const next = await refreshSessionSingleFlight(tokens.refreshToken);
+    if (next?.accessToken) {
       headers.set('Authorization', `Bearer ${next.accessToken}`);
       res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'include' });
-    } else {
-      setStoredTokens(null);
     }
   }
 

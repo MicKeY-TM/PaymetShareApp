@@ -96,6 +96,11 @@ export class GroupsController {
     return this.groupsService.removeMember(groupId, user.userId, targetUserId);
   }
 
+  @Post(':groupId/leave')
+  leaveGroup(@CurrentUser() user: AuthUser, @Param('groupId') groupId: string) {
+    return this.groupsService.leaveGroup(groupId, user.userId);
+  }
+
   @Post(':groupId/transfer-ownership')
   transferOwnership(
     @CurrentUser() user: AuthUser,

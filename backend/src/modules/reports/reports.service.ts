@@ -111,7 +111,7 @@ export class ReportsService {
     };
   }
 
-  async getTallyStatement(groupId: string, userId: string) {
+  async getTallyStatement(groupId: string, userId: string, month?: string) {
     await this.groupsService.assertActiveMember(groupId, userId);
 
     const group = await this.prisma.group.findUniqueOrThrow({
@@ -124,7 +124,8 @@ export class ReportsService {
       },
     });
 
-    const [expenses, entries, settlements] = await Promise.all([
+    const activeMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : 'all';
+    const [allExpenses, allEntries, allSettlements] = await Promise.all([
       this.prisma.expense.findMany({
         where: { groupId, isPersonalOnly: false, status: 'POSTED' },
         include: {
@@ -135,6 +136,10 @@ export class ReportsService {
       }),
       this.prisma.ledgerEntry.findMany({
         where: { groupId, currencyCode: group.currencyCode },
+        include: {
+          expense: { select: { expenseDate: true } },
+          settlement: { select: { createdAt: true, note: true } },
+        },
       }),
       this.prisma.settlement.findMany({
         where: { groupId, status: 'APPROVED' },
@@ -145,6 +150,47 @@ export class ReportsService {
         orderBy: { resolvedAt: 'asc' },
       }),
     ]);
+
+    const getSettlementMonth = (s: { createdAt: Date; note?: string | null }) => {
+      const m = s.note?.match(/\[Month:(\d{4}-\d{2})\]/);
+      if (m) return m[1];
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+      }).format(s.createdAt).slice(0, 7);
+    };
+
+    const expenses =
+      activeMonth === 'all'
+        ? allExpenses
+        : allExpenses.filter((e) => e.expenseDate.toISOString().slice(0, 7) === activeMonth);
+
+    const settlements =
+      activeMonth === 'all'
+        ? allSettlements
+        : allSettlements.filter((s) => getSettlementMonth(s) === activeMonth);
+
+    const entries =
+      activeMonth === 'all'
+        ? allEntries
+        : allEntries.filter((e) => {
+            if (e.expense?.expenseDate) {
+              return e.expense.expenseDate.toISOString().slice(0, 7) === activeMonth;
+            }
+            if (e.settlement) {
+              return getSettlementMonth(e.settlement) === activeMonth;
+            }
+            return (
+              new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: '2-digit',
+              })
+                .format(e.createdAt)
+                .slice(0, 7) === activeMonth
+            );
+          });
 
     const formatAmt = (minor: bigint) => {
       const sign = minor < 0n ? '-' : '';
@@ -283,6 +329,7 @@ export class ReportsService {
     return {
       groupName: group.name,
       currencyCode: group.currencyCode,
+      month: activeMonth,
       generatedAt: formatIstDateTime(new Date()),
       totalExpenses: formatAmt(totalExpensesMinor),
       totalSettlements: formatAmt(totalSettlementsMinor),
@@ -486,7 +533,11 @@ export class ReportsService {
       doc.on('error', reject);
 
       doc.fontSize(16).text(`Tally Ledger Statement — ${data.groupName}`, { underline: true });
-      doc.fontSize(10).text(`Currency: ${data.currencyCode}   |   Date: ${data.generatedAt}`);
+      doc
+        .fontSize(10)
+        .text(
+          `Period: ${data.month === 'all' ? 'All Months' : data.month}   |   Currency: ${data.currencyCode}   |   Generated (IST): ${data.generatedAt}`,
+        );
       doc.moveDown(1);
 
       doc.fontSize(12).text('1. Member Balance Summary', { underline: true });
@@ -494,12 +545,24 @@ export class ReportsService {
       doc.fontSize(9);
       for (const m of data.memberSummary) {
         doc.text(
-          `${m.member}: Paid ${m.paid} | Share ${m.share} | Net ${m.netBalance} ${data.currencyCode} (${m.status})`,
+          `${m.member}: Paid ${m.paid} | Share ${m.share} | Settled Out ${m.settledOut} | Received ${m.settledIn} | Net ${m.netBalance} ${data.currencyCode} (${m.status})`,
         );
       }
 
       doc.moveDown(1);
-      doc.fontSize(12).text('2. Expense Voucher Register', { underline: true });
+      doc.fontSize(12).text('2. Suggested Settlements (Who Pays Whom)', { underline: true });
+      doc.moveDown(0.3);
+      doc.fontSize(9);
+      if (data.suggestedSettlements.length === 0) {
+        doc.text('All members are settled up for this period.');
+      } else {
+        for (const s of data.suggestedSettlements) {
+          doc.text(`${s.from} pays ${s.to}: ${s.amount} ${data.currencyCode}`);
+        }
+      }
+
+      doc.moveDown(1);
+      doc.fontSize(12).text('3. Expense Voucher Register (Paid By & Split Breakdown)', { underline: true });
       doc.moveDown(0.3);
       doc.fontSize(9);
       if (data.vouchers.length === 0) {
@@ -507,13 +570,15 @@ export class ReportsService {
       } else {
         for (const v of data.vouchers) {
           doc.text(
-            `${v.voucherNo} | ${v.date} | ${v.particulars} (${v.category}) | Paid by ${v.paidBy} | ${v.amount} ${data.currencyCode}`,
+            `${v.voucherNo} | ${v.date} (${v.entryTimeIst}) | ${v.particulars} [${v.category}] — Total: ${v.amount} ${data.currencyCode}`,
           );
+          doc.text(`   Paid By: ${v.paidBy}`, { indent: 12 });
+          doc.text(`   Split (${v.splitMethod}): ${v.splitBreakdown}`, { indent: 12 });
         }
       }
 
       doc.moveDown(1);
-      doc.fontSize(12).text('3. Approved Settlements', { underline: true });
+      doc.fontSize(12).text('4. Approved Settlements', { underline: true });
       doc.moveDown(0.3);
       doc.fontSize(9);
       if (data.settlements.length === 0) {

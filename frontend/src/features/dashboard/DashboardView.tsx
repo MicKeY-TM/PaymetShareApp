@@ -33,6 +33,17 @@ interface DashboardSummary {
   }>;
   pendingApprovalsCount: number;
   outgoingPendingCount: number;
+  dueMonthsSummary?: Array<{
+    groupId: string;
+    groupName: string;
+    currencyCode: string;
+    minorUnitDigits: number;
+    month: string;
+    monthLabel: string;
+    netBalanceMinor: string;
+    owedMinor: string;
+    receivableMinor: string;
+  }>;
   recentActivities: Array<{
     id: string;
     action: string;
@@ -285,6 +296,48 @@ export function DashboardView({ user, onOpenGroup, onOpenSettlements }: Dashboar
           </p>
         </Card>
       </div>
+
+      {/* Month-Wise Pending Dues Across Groups */}
+      {summary?.dueMonthsSummary && summary.dueMonthsSummary.length > 0 ? (
+        <Card>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Month-Wise Pending Dues
+              </h3>
+              <p className="text-xs text-slate-500">
+                Months with unsettled balances across your groups
+              </p>
+            </div>
+            <Badge tone="pending">{summary.dueMonthsSummary.length} due item(s)</Badge>
+          </div>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {summary.dueMonthsSummary.map((d) => {
+              const net = BigInt(d.netBalanceMinor);
+              return (
+                <button
+                  key={`${d.groupId}-${d.month}`}
+                  type="button"
+                  onClick={() => onOpenGroup(d.groupId)}
+                  className="flex w-full items-center justify-between gap-3 py-2.5 text-left text-sm transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                      {d.groupName} · <span className="text-brand-600">{d.monthLabel}</span>
+                    </p>
+                    <p className="text-xs text-slate-500">Tap to view or settle this month</p>
+                  </div>
+                  <Badge tone={net < 0n ? 'owed' : 'receivable'}>
+                    {net < 0n
+                      ? `You owe ${formatMinor(d.owedMinor, d.currencyCode, d.minorUnitDigits)}`
+                      : `Gets ${formatMinor(d.receivableMinor, d.currencyCode, d.minorUnitDigits)}`}
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      ) : null}
 
       {/* Clickable My Groups Cards */}
       <div>
